@@ -1,4 +1,4 @@
-<h1 align="center"><b>gpsctl 2.1.0</b></h1>
+<h1 align="center"><b>gpsctl 2.2.0</b></h1>
 
 ## What is gpsctl?
 *gpsctl* is a utility program written for Raspberry Pi computers using a U-Blox GPS board.  The
@@ -47,8 +47,9 @@ and enables NMEA version 4.1 output for Galileo
 * Queries the U-Blox GPS for position, time, GPS version, GPS configuration, and GPS satellite information.
   The format of query results are selectable: either plain English or JSON.
 * Reports the U-Blox GPS' time pulse (PPS) settings: whether it is enabled, its frequency or period, its alignment
-  and polarity, and the antenna cable and RF group delays.  It does not measure the pulse itself;
-  use `ppstest` (from the `pps-tools` package) for that.
+  and polarity, and the antenna cable and RF group delays (`-Q config`), and the quantization error of the next pulse
+  edge, the pulse's time base, and whether UTC parameters are available (`-Q fix`).  It does not measure the pulse
+  itself; use `ppstest` (from the `pps-tools` package) for that.
 * Configures the U-Blox GPS for maximum timing pulse accuracy (useful for building a stratum 1 NTP server
 based on the GPS' notion of time).
 * Disables NMEA RMC, VTG, GSA, GSV, GLL, GGA messages and enables ZDA (for NTP driver 20 mode 8)
@@ -61,7 +62,7 @@ The only dependencies *gpsctl* has (other than the standard C library) is on the
 
 ## Is there a Rust version?
 Yes: [gpsctl-rs](https://github.com/philrandal/gpsctl-rs) is a Rust port with the same options, configuration
-file, output and exit status as this program (it follows release 2.1.0).  It uses only the Rust standard library,
+file, output and exit status as this program (it follows release 2.2.0).  It uses only the Rust standard library,
 and comes with a `build.sh` that builds a 64-bit Raspberry Pi (aarch64) binary.  This C version remains the reference.
 
 ## Why is *gpsctl*'s code so awful?
@@ -169,7 +170,7 @@ less, and the network servers as `^-`.
     Additional information:
 
     Query types:
-      fix         returns position, altitude, and time information
+      fix         returns position, altitude, time and time pulse information
       version     returns hardware and software version of the GPS
       config      returns GPS configuration information
       satellites  returns currently visible satellite information from the GPS
@@ -193,9 +194,11 @@ less, and the network servers as `^-`.
 With `-a`, *gpsctl* works out the receiver's baud rate by trying the standard rates from the maximum down to the
 minimum (921600 down to 9600 unless told otherwise).  Each rate costs about 1.5 seconds when the receiver is sending
 NMEA, and more when it is not, so narrowing the range or saying where to look first saves time at every start-up:
-* `-B <rate>` together with `-a`: that rate is tried first, so a receiver that is already there is found at once.
-  The usual boot-time `-a -B 115200` finds a receiver at 115200 in about a second instead of about five.  If it is
-  not there, the rest of the range is tried as normal (`-B` still changes the receiver to that rate afterwards).
+* `-B <rate>` together with `-a`: that rate is tried first, with a single UBX poll, so a receiver that is already there
+  is found at once, whether or not it is sending NMEA.  The usual boot-time `-a -B 115200` finds a receiver at 115200
+  in well under a second.  If it is not there, the rest of the range is tried as normal (`-B` still changes the
+  receiver to that rate afterwards); a miss costs one poll timeout, about 1.2 seconds, and sends the receiver only
+  one short message at the wrong rate.
 * `-M, --minbaud` and `-X, --maxbaud` set the lowest and highest rate tried.  The defaults can be set in the
   `[gpsctl]` section of `gpsctl.conf` as `autobaud minimum` and `autobaud maximum`; the command line overrides the file.
   A minimum above the maximum is an error.  A `-B` rate outside the range is still tried first.

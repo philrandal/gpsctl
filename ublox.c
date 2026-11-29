@@ -40,9 +40,12 @@
 #define UBX_NAV      0x01
 #define UBX_NAV_PVT  0x07
 #define UBX_NAV_SAT  0x35
+#define UBX_TIM      0x0D
+#define UBX_TIM_TP   0x01
 
 #define NAV_PVT_MAX_MS      2000
 #define NAV_SAT_MAX_MS      2000
+#define TIM_TP_MAX_MS       1000
 #define CFG_NAV5_MAX_MS     2000
 #define MON_VER_MAX_MS      2000
 #define MON_VER_SYNC_MAX_MS 1200
@@ -62,6 +65,7 @@
 static ubxType ut_ACK_NAK = { UBX_ACK, UBX_ACK_NAK };
 static ubxType ut_CFG_PRT = { UBX_CFG, UBX_CFG_PRT };
 static ubxType ut_NAV_PVT = { UBX_NAV, UBX_NAV_PVT };
+static ubxType ut_TIM_TP = { UBX_TIM, UBX_TIM_TP };
 static ubxType ut_CFG_CFG = { UBX_CFG, UBX_CFG_CFG };
 static ubxType ut_CFG_MSG = { UBX_CFG, UBX_CFG_MSG };
 
@@ -1309,6 +1313,7 @@ extern slReturn ubxConfigForTiming(int fdPort, int verbosity) {
 // Fills the fix structure at the given pointer with information about a time and position fix obtained from the
 // GPS system.
 #define NAV_PVT_BODY_SIZE 92
+#define TIM_TP_BODY_SIZE  16
 extern slReturn ubxGetFix(int fdPort, int verbosity, ubxFix* fix) {
 
     // get a fix from the GPS...
@@ -1356,6 +1361,25 @@ extern slReturn ubxGetFix(int fdPort, int verbosity, ubxFix* fix) {
     // the correction only means something once the receiver has a valid time: before that the time fields are zero,
     // and a negative correction would turn them into nonsense (a second of -0.3 becomes 59.7 of minute -1, and so on)...
     if (fix->time_valid) correctTime(fix);
+
+    // The time pulse details come from a second message, TIM-TP.  They are an extra: older firmware may not answer,
+    // and then the fix is reported without them, so a failure here is not an error...
+    fix->time_pulse_known = false;
+    ubxMsg tpMsg;
+    slReturn tpResp = pollUbx(fdPort, createUbxMsg(ut_TIM_TP, create_slBuffer(0, LittleEndian)), TIM_TP_MAX_MS, &tpMsg);
+    if (isOkReturn(tpResp)) {
+        if (size_slBuffer(tpMsg.body) >= TIM_TP_BODY_SIZE) {
+            uint8_t tpFlags = get_uint8_slBuffer(tpMsg.body, 14);
+            fix->time_pulse_known          = true;
+            fix->time_pulse_qerr_ps        = get_int32_slBuffer(tpMsg.body, 8);
+            fix->time_pulse_utc_base       = isBitSet_slBits(tpFlags, 0);
+            fix->time_pulse_utc_available  = isBitSet_slBits(tpFlags, 1);
+        }
+        free(tpMsg.body);
+    }
+    else if (verbosity >= 2)
+        printf("No time pulse information (TIM-TP) from the GPS: %s\n", getReturnMsg(tpResp));
+    freeReturn(tpResp);
 
     return makeOkReturn();
 }
@@ -1909,6 +1933,33 @@ extern slReturn ubxSynchronizer(int fdPort, int maxTimeMs, int verbosity) {
         }
         freeReturn(result);
     }
+    return makeOkInfoReturn(bool2info(false));
+}
+
+
+// A single-poll version of ubxSynchronizer(), for testing whether the receiver answers at an expected baud rate.
+// ubxSynchronizer() always sends at least two polls; this sends one, so that a wrong guess costs the receiver only
+// the few frame errors of one short message (a u-blox switches its UART receiver off after more than 100 of them)
+// and costs us one poll timeout.  The time argument is ignored; it is there so that this can be used as a
+// baudRateSynchronizer.  Returns Ok with additional information true if the receiver answered, false if not.
+extern slReturn ubxProbe(int fdPort, int maxTimeMs, int verbosity) {
+    (void) maxTimeMs;
+    (void) verbosity;
+
+    slReturn frResp = flushRx(fdPort);
+    if (isErrorReturn(frResp))
+        return makeErrorMsgReturn(ERR_CAUSE(frResp), "could not flush receiver prior to probing");
+    freeReturn(frResp);
+
+    ubxType type = {UBX_MON, UBX_MON_VER};
+    ubxMsg msg = createUbxMsg(type, create_slBuffer(0, LittleEndian));
+    ubxMsg ans;
+    slReturn result = pollUbx(fdPort, msg, MON_VER_SYNC_MAX_MS, &ans);
+    if (isOkReturn(result)) {
+        free(ans.body);
+        return makeOkInfoReturn(bool2info(true));
+    }
+    freeReturn(result);
     return makeOkInfoReturn(bool2info(false));
 }
 

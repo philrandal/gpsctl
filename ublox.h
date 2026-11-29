@@ -57,6 +57,10 @@ typedef struct {
     unsigned int ground_speed_accuracy_mm_s;
     double       heading_deg;
     double       heading_accuracy_deg;
+    bool         time_pulse_known;          // true if the receiver answered the TIM-TP poll (the next three are valid)
+    int          time_pulse_qerr_ps;        // quantization error of the next time pulse edge, in picoseconds
+    bool         time_pulse_utc_base;       // true if the time pulse is on a UTC time base, false for GNSS
+    bool         time_pulse_utc_available;  // true if UTC parameters are available
 
 } ubxFix;
 
@@ -248,6 +252,7 @@ slReturn ubxSetNMEAData( int fdPort, int verbosity, bool nmeaOn );
 slReturn isNMEAmsgEnabled( int fdPort, int verbosity, nmeaMSG messageID );
 slReturn ubxEnableNMEAMsg( int fdPort, int verbosity, nmeaMSG messageID, bool enable );
 slReturn ubxSynchronizer( int fdPort, int maxTimeMs, int verbosity );
+slReturn ubxProbe( int fdPort, int maxTimeMs, int verbosity );
 
 extern dictionary *gpsctlConf;
 

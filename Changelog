@@ -1,3 +1,13 @@
+2026-11-29 - Phil Randal and Claude - Release 2.2.0
+    -a -B <rate> now sends a single UBX poll at that rate before anything else.  Before, the listening pass tried -B
+        first but could only hear a receiver whose NMEA output was on, so with NMEA off at that rate every other rate
+        was listened to before the polling sweep reached it.  A hit now takes well under a second; a miss costs one
+        poll timeout (1.2 seconds), and the polling sweep then skips that rate.
+    -Q fix reports the time pulse (UBX-TIM-TP): the quantization error of the next pulse edge, the time base (UTC or
+        GNSS) and whether UTC parameters are available, as an extra line after Accuracy and as a "time_pulse" object
+        in JSON.  Receivers that do not answer TIM-TP are reported on as before, without the line.
+    README: gpsctl reports the time pulse settings, it does not test the pulse (it never did since --test was removed)
+
 2026-11-28 - Phil Randal and Claude - Release 2.1.0
     Version numbers now follow semantic versioning (MAJOR.MINOR.PATCH): 2.1.0 follows 2.00 (= 2.0.0) and adds compatible
         features only (below)

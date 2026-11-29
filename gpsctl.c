@@ -34,7 +34,7 @@
  *
  * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-#define GPSCTL_VER "2.1.0"
+#define GPSCTL_VER "2.2.0"
 
 // TODO: make sure we free any allocated slBuffers!
 // TODO: add needed printfs for verbose mode...
@@ -270,6 +270,14 @@ static slReturn doFixQuery(const clientData_slOptions* clientData) {
         cJSON_AddBoolToObject(time, "valid", fix.time_valid);
         cJSON_AddBoolToObject(time, "resolved", fix.time_resolved);
 
+        if (fix.time_pulse_known) {
+            cJSON* pulse = cJSON_CreateObject();
+            cJSON_AddItemToObject(root, "time_pulse", pulse);
+            cJSON_AddNumberToObject(pulse, "quantization_error_ps", fix.time_pulse_qerr_ps);
+            cJSON_AddStringToObject(pulse, "time_base", fix.time_pulse_utc_base ? "UTC" : "GNSS");
+            cJSON_AddBoolToObject(pulse, "utc_available", fix.time_pulse_utc_available);
+        }
+
         char *jsonStr = cJSON_PrintUnformatted(root);
         printf("%s\n", jsonStr);
         free(jsonStr);
@@ -295,6 +303,10 @@ static slReturn doFixQuery(const clientData_slOptions* clientData) {
         printf(" Satellites: %u used for computing this fix\n", fix.number_of_satellites_used);
         printf("   Accuracy: time (%u ns), height (+/-%.3f feet), position (+/-%.3f feet), heading(+/-%.3f degrees), speed(+/-%.3f mph)\n",
                 fix.time_accuracy_ns, height_accuracy_feet, horizontal_accuracy_feet, fix.heading_accuracy_deg, speed_accuracy_mph);
+        if (fix.time_pulse_known)
+            printf(" Time pulse: next edge quantization error %+.3f ns, time base %s, UTC parameters %s\n",
+                    fix.time_pulse_qerr_ps / 1000.0, fix.time_pulse_utc_base ? "UTC" : "GNSS",
+                    fix.time_pulse_utc_available ? "available" : "not available");
     }
 
     return makeOkReturn();
@@ -1044,7 +1056,24 @@ static slReturn actionAutoBaud(const optionDef_slOptions* defs, const psloConfig
     // every rate...
     slReturn abResp = makeOkReturn();
     bool found = false;
-    if (cd->syncMethod == syncUBX) {
+    int firstBaud = cd->newbaud;     // the rate the polling sweep tries first (0 for none)
+    if (cd->syncMethod == syncUBX && cd->newbaud > 0) {
+        // The expected rate (-B) is the likeliest, and works even when the receiver's NMEA output is off, which the
+        // listening pass below can't tell.  Send one poll there: a miss costs the receiver one short message...
+        if (V2) printf("Probing the expected %d baud with a single UBX poll first...\n", cd->newbaud);
+        abResp = autoBaudRate(cd->fdPort, cd->newbaud, cd->newbaud, cd->newbaud, ubxProbe, 0);
+        if (isOkReturn(abResp)) {
+            found = true;
+            if (V1) printf("Synchronized on %d baud...\n", cd->newbaud);
+        }
+        else {
+            if (V1) printf("No answer at %d baud; trying the other rates...\n", cd->newbaud);
+            freeReturn(abResp);
+            abResp = NULL;
+            firstBaud = 0;           // the sweep needn't poll there a second time
+        }
+    }
+    if (!found && cd->syncMethod == syncUBX) {
         if (V2) printf("Listening for the receiver's NMEA output first (nothing is sent)...\n");
         abResp = autoBaudRate(cd->fdPort, cd->minBaud, cd->maxBaud, cd->newbaud, passiveBaudRateSynchronizer, cd->verbosity);
         if (isOkReturn(abResp)) {
@@ -1077,7 +1106,7 @@ static slReturn actionAutoBaud(const optionDef_slOptions* defs, const psloConfig
     }
 
     // now we do the actual work (unless the passive pass already found the rate)...
-    if (!found) abResp = autoBaudRate(cd->fdPort, cd->minBaud, cd->maxBaud, cd->newbaud, synchronizer, cd->verbosity);
+    if (!found) abResp = autoBaudRate(cd->fdPort, cd->minBaud, cd->maxBaud, firstBaud, synchronizer, cd->verbosity);
     if (isErrorReturn(abResp)) {
         close(cd->fdPort);
         cd->fdPort = -1;
@@ -1848,7 +1877,7 @@ static char* exampleText =
     "Additional information:\n"
     "\n"
     "  Query types:\n"
-    "    fix         returns position, altitude, and time information\n"
+    "    fix         returns position, altitude, time and time pulse information\n"
     "    version     returns hardware and software version of the GPS\n"
     "    config      returns GPS configuration information\n"
     "    satellites  returns currently visible satellite information from the GPS\n"
