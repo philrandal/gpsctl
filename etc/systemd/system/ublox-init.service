@@ -9,8 +9,14 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 Environment="PARAMS=-v -a -B 115200 --configure_for_timing"
+Environment="CHECK_PARAMS=-a -B 115200 --check_timing"
 EnvironmentFile=-/etc/default/gpsctl
 ExecStart=/bin/bash -c 'for i in 1 2 3; do /usr/local/bin/gpsctl ${PARAMS} && exit 0; [ $i -lt 3 ] && sleep 15; done; exit 1'
+# Then check that the receiver matches gpsctl.conf and has a valid, accurate time, and say so in the journal
+# ("journalctl -u ublox-init").  The check only reports: the leading "-" ignores a failed check, and timeout stops a
+# stuck one, so a receiver that has no fix yet never keeps chrony and gpsd from starting.  An empty CHECK_PARAMS
+# (in /etc/default/gpsctl) switches the check off.
+ExecStartPost=-/bin/bash -c '[ -z "${CHECK_PARAMS}" ] || timeout 60 /usr/local/bin/gpsctl ${CHECK_PARAMS}'
 
 [Install]
 WantedBy=multi-user.target

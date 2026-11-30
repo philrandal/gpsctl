@@ -1260,6 +1260,25 @@ extern slReturn ubxConfigNavEngine(int fdPort, int verbosity) {
     return makeOkReturn();
 }
 
+// The NMEA messages that --configure_for_timing sets (and --check_timing checks), with the configuration keys and
+// defaults they come from...
+static const struct {
+    nmeaMSG id;
+    const char *name;
+    const char *key;
+    bool def;
+} timingNmeaMsgs[] = {
+    { GGA, "GGA", "nmea:gga", false },
+    { GLL, "GLL", "nmea:gll", false },
+    { GSA, "GSA", "nmea:gsa", false },
+    { GSV, "GSV", "nmea:gsv", false },
+    { RMC, "RMC", "nmea:rmc", true  },
+    { VTG, "VTG", "nmea:vtg", false },
+    { GRS, "GRS", "nmea:grs", false },
+    { GST, "GST", "nmea:gst", false },
+    { ZDA, "ZDA", "nmea:zda", true  },
+};
+
 // Configures the GPS for maximum timing accuracy...
 extern slReturn ubxConfigForTiming(int fdPort, int verbosity) {
 
@@ -1281,24 +1300,9 @@ extern slReturn ubxConfigForTiming(int fdPort, int verbosity) {
         return makeErrorMsgReturn(ERR_CAUSE(resp), "problem configuring navigation engine for timing");
 
     // Suppress NMEA output except for the messages enabled in gpsctl.conf...
-    struct {
-        nmeaMSG id;
-        const char *key;
-        bool def;
-    } nmeaMsgs[] = {
-        { GGA, "nmea:gga", false },
-        { GLL, "nmea:gll", false },
-        { GSA, "nmea:gsa", false },
-        { GSV, "nmea:gsv", false },
-        { RMC, "nmea:rmc", true  },
-        { VTG, "nmea:vtg", false },
-        { GRS, "nmea:grs", false },
-        { GST, "nmea:gst", false },
-        { ZDA, "nmea:zda", true  },
-    };
-    for (size_t i = 0; i < sizeof(nmeaMsgs) / sizeof(nmeaMsgs[0]); i++) {
-        resp = ubxEnableNMEAMsg(fdPort, verbosity, nmeaMsgs[i].id,
-                                getConfigBool(nmeaMsgs[i].key, nmeaMsgs[i].def));
+    for (size_t i = 0; i < ARRAY_SIZE(timingNmeaMsgs); i++) {
+        resp = ubxEnableNMEAMsg(fdPort, verbosity, timingNmeaMsgs[i].id,
+                                getConfigBool(timingNmeaMsgs[i].key, timingNmeaMsgs[i].def));
         if (isErrorReturn(resp)) {
             if (verbosity >= 1)
                 printf("Warning: problem configuring NMEA message output for timing: %s\n", getReturnMsg(resp));
@@ -1306,6 +1310,199 @@ extern slReturn ubxConfigForTiming(int fdPort, int verbosity) {
         }
     }
 
+    return makeOkReturn();
+}
+
+
+// ---------------------------------------------------------------------------------------------------------------
+// The timing health check (--check_timing): the receiver's settings against the timing settings in gpsctl.c's
+// configuration (read exactly as ubxConfigForTiming() reads them), and the receiver's live state.
+
+#define TIMING_CHECK_MAX_TACC_NS 1000   // a receiver that has locked reports a few tens of nanoseconds at most
+#define MISMATCHES_SHOWN         3
+
+// The differences found in one group of settings: the first few are described, the rest only counted...
+typedef struct {
+    char text[ 400 ];
+    int  count;
+} mismatchList;
+
+static void addMismatch(mismatchList* m, const char* fmt, ...) __attribute__((format(printf, 2, 3)));
+static void addMismatch(mismatchList* m, const char* fmt, ...) {
+    if (m->count < MISMATCHES_SHOWN) {
+        size_t used = strlen(m->text);
+        if (used > 0 && used + 3 < sizeof(m->text)) { strcpy(m->text + used, "; "); used += 2; }
+        va_list ap;
+        va_start(ap, fmt);
+        vsnprintf(m->text + used, sizeof(m->text) - used, fmt, ap);
+        va_end(ap);
+    }
+    m->count++;
+}
+
+static void setCheck(ubxCheck* c, const char* name, ubxCheckStatus status, const char* fmt, ...) __attribute__((format(printf, 4, 5)));
+static void setCheck(ubxCheck* c, const char* name, ubxCheckStatus status, const char* fmt, ...) {
+    c->name = name;
+    c->status = status;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(c->detail, sizeof(c->detail), fmt, ap);
+    va_end(ap);
+}
+
+// A group of settings is right if nothing differed...
+static void setMismatchCheck(ubxCheck* c, const char* name, const mismatchList* m, const char* okText) {
+    if (m->count == 0) {
+        setCheck(c, name, CHECK_PASS, "%s", okText);
+    }
+    else if (m->count > MISMATCHES_SHOWN) {
+        setCheck(c, name, CHECK_FAIL, "%s; and %d more differ", m->text, m->count - MISMATCHES_SHOWN);
+    }
+    else {
+        setCheck(c, name, CHECK_FAIL, "%s", m->text);
+    }
+}
+
+#define CHECK_NUM(m, label, unit, got, expected) \
+    do { long long g_ = (long long) (got), e_ = (long long) (expected); \
+         if (g_ != e_) addMismatch(m, "%s is %lld%s, the configuration says %lld%s", label, g_, unit, e_, unit); } while (0)
+#define CHECK_BOOL(m, label, got, expected) \
+    do { bool g_ = (got), e_ = (expected); \
+         if (g_ != e_) addMismatch(m, "%s is %s, expected %s", label, checkYesNo(g_), checkYesNo(e_)); } while (0)
+
+static const char* checkYesNo(bool b) { return b ? "yes" : "no"; }
+
+// Runs the timing health check, filling in checks[] (at most UBX_MAX_TIMING_CHECKS) and setting *numChecks.  A check
+// that fails is a result, not an error: an error return means the receiver could not be asked at all.
+extern slReturn ubxCheckTiming(int fdPort, int verbosity, ubxCheck* checks, int* numChecks) {
+    int n = 0;
+    *numChecks = 0;
+
+    // the receiver's configuration...
+    ubxConfig cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    slReturn gcResp = ubxGetConfig(fdPort, verbosity, &cfg);
+    if (isErrorReturn(gcResp))
+        return makeErrorMsgReturn(ERR_CAUSE(gcResp), "problem getting the GPS configuration to check");
+    freeReturn(gcResp);
+    free(cfg.gnss);
+
+    // the navigation engine, against the settings ubxConfigNavEngine() would apply...
+    mismatchList nav = { "", 0 };
+    int expModel = getConfigDynamicModel("navigation engine:dynamic model", Stationary);
+    if ((int) cfg.model != expModel)
+        addMismatch(&nav, "dynamic model is %s, the configuration says %s", getDynamicModelName(cfg.model), getDynamicModelName((dynModel) expModel));
+    // (the fixed altitude and its variance are left out: they only matter for 2D fixes, and the receiver does not take
+    // the variance from the settings message, so it would always differ)
+    int expMode = getConfigInt("navigation engine:fix mode", Only3D, Only2D, Auto2D3D);
+    if ((int) cfg.mode != expMode)
+        addMismatch(&nav, "fix mode is %s, the configuration says %s", getFixModeName(cfg.mode), getFixModeName((fixMode) expMode));
+    CHECK_NUM(&nav, "minimum elevation", " degrees", cfg.minElevDeg, getConfigInt("navigation engine:minimum elevation", 20, -90, 90));
+    CHECK_NUM(&nav, "position DoP mask", " (0.1)", llround(cfg.pDoP * 10.0), scaleRound(getConfigDouble("navigation engine:position dop mask", 10, 0.0, 6553.5), 10.0));
+    CHECK_NUM(&nav, "time DoP mask", " (0.1)", llround(cfg.tDoP * 10.0), scaleRound(getConfigDouble("navigation engine:time dop mask", 10, 0.0, 6553.5), 10.0));
+    CHECK_NUM(&nav, "position accuracy mask", " m", cfg.pAccM, getConfigInt("navigation engine:position accuracy mask", 40, 0, 65535));
+    CHECK_NUM(&nav, "time accuracy mask", " m", cfg.tAccM, getConfigInt("navigation engine:time accuracy mask", 40, 0, 65535));
+    CHECK_NUM(&nav, "static hold threshold", " cm/s", cfg.staticHoldThreshCmS, getConfigInt("navigation engine:static hold threshold", 0, 0, 255));
+    CHECK_NUM(&nav, "dynamic GNSS timeout", " s", cfg.dgnssTimeoutS, getConfigInt("navigation engine:dynamic gnss timeout", 60, 0, 255));
+    CHECK_NUM(&nav, "satellites above the C/No threshold", "", cfg.cnoThreshNumSVs, getConfigInt("navigation engine:threshold above c/no", 8, 0, 255));
+    CHECK_NUM(&nav, "C/No threshold", " dBHz", cfg.cnoThreshDbHz, getConfigInt("navigation engine:c/no threshold", 20, 0, 255));
+    CHECK_NUM(&nav, "static hold max distance", " m", cfg.staticHoldMaxDistM, getConfigInt("navigation engine:static hold max distance", 0, 0, 65535));
+    int expUtc = getConfigUTCStandard("navigation engine:utc standard", USNO_UTC);
+    if ((int) cfg.utcStandard != expUtc)
+        addMismatch(&nav, "UTC standard is %s, the configuration says %s", getUTCTypeName(cfg.utcStandard), getUTCTypeName((utcType) expUtc));
+    setMismatchCheck(&checks[n++], "Navigation engine", &nav, "matches the configuration");
+
+    // the time pulse, against the settings ubxConfigTimePulse() would apply (flags 0x77: enabled, locked to GNSS,
+    // "locked" set used, period and length (not frequency and duty cycle), aligned to the top of the second, rising
+    // edge, UTC time grid)...
+    mismatchList tp = { "", 0 };
+    CHECK_NUM(&tp, "antenna cable delay", " ns", cfg.antCableDelayNs, getConfigInt("time pulse:antenna cable delay", 56, -32768, 32767));
+    CHECK_NUM(&tp, "RF group delay", " ns", cfg.rfGroupDelayNs, getConfigInt("time pulse:rf group delay", 20, -32768, 32767));
+    CHECK_NUM(&tp, "unlocked pulse period", " us", cfg.freqPeriod, getConfigInt("time pulse:unlocked pulse period", 1000000, 0, 2147483647));
+    CHECK_NUM(&tp, "unlocked pulse length", " us", cfg.pulseLenRatio, getConfigInt("time pulse:unlocked pulse length", 0, 0, 2147483647));
+    CHECK_NUM(&tp, "locked pulse period", " us", cfg.freqPeriodLock, getConfigInt("time pulse:locked pulse period", 1000000, 0, 2147483647));
+    CHECK_NUM(&tp, "locked pulse length", " us", cfg.pulseLenRatioLock, getConfigInt("time pulse:locked pulse length", 500000, 0, 2147483647));
+    CHECK_NUM(&tp, "user configurable delay", " ns", cfg.userConfigDelay, getConfigInt("time pulse:user configurable delay", 0, INT32_MIN, 2147483647));
+    CHECK_BOOL(&tp, "time pulse 0 enabled", cfg.timePulse0Enabled, true);
+    CHECK_BOOL(&tp, "lock on GPS frequency", cfg.lockGpsFreq, true);
+    CHECK_BOOL(&tp, "lock use other set", cfg.lockedOtherSet, true);
+    CHECK_BOOL(&tp, "use frequency vs. period", cfg.isFreq, false);
+    CHECK_BOOL(&tp, "use length vs. duty cycle", cfg.isLength, true);
+    CHECK_BOOL(&tp, "align to top of second", cfg.alignToTow, true);
+    CHECK_BOOL(&tp, "polarity rising edge", cfg.polarity, true);
+    if (cfg.gridUtcTnss != tgUTC)
+        addMismatch(&tp, "time grid is %s, expected UTC", getTimeGridTypeName(cfg.gridUtcTnss));
+    setMismatchCheck(&checks[n++], "Time pulse settings", &tp, "matches the configuration");
+
+    // the NMEA messages, against the ones ubxConfigForTiming() would leave on...
+    mismatchList nm = { "", 0 };
+    char onList[ 64 ] = "";
+    for (size_t i = 0; i < ARRAY_SIZE(timingNmeaMsgs); i++) {
+        bool got = false;
+        switch (timingNmeaMsgs[i].id) {
+            case GGA: got = cfg.GGA; break;
+            case GLL: got = cfg.GLL; break;
+            case GSA: got = cfg.GSA; break;
+            case GSV: got = cfg.GSV; break;
+            case RMC: got = cfg.RMC; break;
+            case VTG: got = cfg.VTG; break;
+            case GRS: got = cfg.GRS; break;
+            case GST: got = cfg.GST; break;
+            case ZDA: got = cfg.ZDA; break;
+        }
+        bool expected = getConfigBool(timingNmeaMsgs[i].key, timingNmeaMsgs[i].def);
+        if (got != expected)
+            addMismatch(&nm, "%s is %s, the configuration says %s", timingNmeaMsgs[i].name, got ? "on" : "off", expected ? "on" : "off");
+        if (expected) {
+            if (onList[0] != 0) strncat(onList, ", ", sizeof(onList) - strlen(onList) - 1);
+            strncat(onList, timingNmeaMsgs[i].name, sizeof(onList) - strlen(onList) - 1);
+        }
+    }
+    char nmOk[ 96 ];
+    snprintf(nmOk, sizeof(nmOk), "matches the configuration (%s on, the rest off)", (onList[0] != 0) ? onList : "none");
+    if (onList[0] == 0) snprintf(nmOk, sizeof(nmOk), "matches the configuration (all off)");
+    setMismatchCheck(&checks[n++], "NMEA output", &nm, nmOk);
+
+    // now the live state...
+    ubxFix fix = {0};
+    slReturn gfResp = ubxGetFix(fdPort, verbosity, &fix);
+    if (isErrorReturn(gfResp)) {
+        setCheck(&checks[n++], "Fix", CHECK_FAIL, "no fix information from the GPS: %s", getReturnMsg(gfResp));
+        freeReturn(gfResp);
+        setCheck(&checks[n++], "Time", CHECK_SKIP, "no fix information");
+        setCheck(&checks[n++], "Time accuracy", CHECK_SKIP, "no fix information");
+        setCheck(&checks[n++], "Time pulse", CHECK_SKIP, "no fix information");
+        *numChecks = n;
+        return makeOkReturn();
+    }
+    freeReturn(gfResp);
+
+    if (fix.fix_valid)
+        setCheck(&checks[n++], "Fix", CHECK_PASS, "valid, %s, %u satellites used", fix.fix_is_3d ? "3D" : "2D", fix.number_of_satellites_used);
+    else
+        setCheck(&checks[n++], "Fix", CHECK_FAIL, "no valid fix (%u satellites used)", fix.number_of_satellites_used);
+
+    bool timeGood = fix.time_valid && fix.time_resolved && fix.date_valid;
+    if (timeGood)
+        setCheck(&checks[n++], "Time", CHECK_PASS, "valid and resolved");
+    else
+        setCheck(&checks[n++], "Time", CHECK_FAIL, "%s", !fix.time_valid ? "time not valid" : !fix.date_valid ? "date not valid" : "time not resolved");
+
+    if (!timeGood)
+        setCheck(&checks[n++], "Time accuracy", CHECK_SKIP, "the time is not valid");
+    else if (fix.time_accuracy_ns <= TIMING_CHECK_MAX_TACC_NS)
+        setCheck(&checks[n++], "Time accuracy", CHECK_PASS, "%u ns (limit %d ns)", fix.time_accuracy_ns, TIMING_CHECK_MAX_TACC_NS);
+    else
+        setCheck(&checks[n++], "Time accuracy", CHECK_FAIL, "%u ns, above the %d ns limit", fix.time_accuracy_ns, TIMING_CHECK_MAX_TACC_NS);
+
+    if (!fix.time_pulse_known)
+        setCheck(&checks[n++], "Time pulse", CHECK_SKIP, "the GPS did not answer UBX-TIM-TP");
+    else if (fix.time_pulse_utc_base && fix.time_pulse_utc_available)
+        setCheck(&checks[n++], "Time pulse", CHECK_PASS, "UTC time base, UTC parameters available, next edge quantization error %+.3f ns", fix.time_pulse_qerr_ps / 1000.0);
+    else
+        setCheck(&checks[n++], "Time pulse", CHECK_FAIL, "%s time base, UTC parameters %s", fix.time_pulse_utc_base ? "UTC" : "GNSS", fix.time_pulse_utc_available ? "available" : "not available");
+
+    *numChecks = n;
     return makeOkReturn();
 }
 

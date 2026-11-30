@@ -113,6 +113,15 @@ typedef struct {
     ubxSatellite* satellites;
 } ubxSatellites;
 
+// One result of the timing health check (--check_timing)...
+typedef enum { CHECK_PASS, CHECK_FAIL, CHECK_SKIP } ubxCheckStatus;
+#define UBX_MAX_TIMING_CHECKS 8
+typedef struct {
+    const char*    name;
+    ubxCheckStatus status;
+    char           detail[ 512 ];
+} ubxCheck;
+
 typedef struct {
     gnssID id;
     int minChnnls;
@@ -244,6 +253,7 @@ slReturn ubxConfigSatellites( int fdPort, int verbosity );
 slReturn ubxConfigTimePulse( int fdPort, int verbosity );
 slReturn ubxConfigNavEngine( int fdPort, int verbosity );
 slReturn ubxConfigForTiming( int fdPort, int verbosity );
+slReturn ubxCheckTiming( int fdPort, int verbosity, ubxCheck* checks, int* numChecks );
 slReturn ubxGetConfig( int fdPort, int verbosity, ubxConfig* config );
 slReturn ubxGetUartBaudRate( int fdPort, unsigned int* baudRate );
 slReturn ubxChangeBaudRate( int fdPort, unsigned int newBaudRate, int verbosity );
