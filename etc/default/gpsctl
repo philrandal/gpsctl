@@ -1,9 +1,10 @@
-# Options for gpsctl, run by ublox-init.service at boot.  Examples (use one PARAMS line):
-#   PARAMS=-q --configure_for_timing
-#   PARAMS=-a -B 115200 --configure_for_timing       find the receiver (tried at 115200 first), keep it at 115200
+# Options for gpsctl, run by ublox-init.service at boot.  Only settings that differ from the defaults in the unit are
+# needed here; the values below are the unit's own (it also adds -v to PARAMS).  Examples of other PARAMS lines:
+#   PARAMS=-q --configure_for_timing                     no autobaud: the receiver must already be at the rate in gpsctl.conf
 #   PARAMS=-a -M 9600 -X 115200 --configure_for_timing   only try rates from 9600 to 115200
 # -a (autobaud) tries 921600 down to 9600 unless -M/-X (or "autobaud minimum"/"autobaud maximum" in gpsctl.conf) narrow it
-PARAMS=-q --configure_for_timing
+# -B 115200 tries 115200 first and leaves the receiver at 115200, so it still finds a receiver that has dropped back to 9600
+PARAMS=-a -B 115200 --configure_for_timing
 # After configuring, ublox-init runs gpsctl again with CHECK_PARAMS to check the receiver against gpsctl.conf and look at its
 # time (PASS/FAIL lines in "journalctl -u ublox-init").  A failed check is only reported: it never stops chrony or gpsd.
 # Set CHECK_PARAMS= (empty) to switch the check off.  It needs the receiver's rate: -a finds it, and -B tries it first.
