@@ -1418,6 +1418,41 @@ static slReturn actionConfigForTiming(const optionDef_slOptions* defs, const psl
 
 }
 
+// Check timing action function, which compares the GPS with the timing settings in gpsctl.conf and looks at its live
+// time state.  Every result is printed (unless quiet); any failed check makes the run fail, so scripts can test it...
+static slReturn actionCheckTiming(const optionDef_slOptions* defs, const psloConfig* config) {
+
+    // make sure we're synchronized...
+    clientData_slOptions* cd = config->clientData;
+    slReturn usResp = syncAndApplyNMEA(cd);
+    if (isErrorReturn(usResp))
+        return usResp;
+    freeReturn(usResp);
+
+    // run the checks...
+    ubxCheck checks[UBX_MAX_TIMING_CHECKS];
+    int numChecks = 0;
+    slReturn ctResp = ubxCheckTiming(cd->fdPort, cd->verbosity, checks, &numChecks);
+    if (isErrorReturn(ctResp))
+        return makeErrorMsgReturn(ERR_CAUSE(ctResp), "problem checking the GPS for timing");
+    freeReturn(ctResp);
+
+    // report them...
+    int passed = 0, failed = 0, skipped = 0;
+    for (int i = 0; i < numChecks; i++) {
+        const char* label = "PASS";
+        if (checks[i].status == CHECK_FAIL) { label = "FAIL"; failed++; }
+        else if (checks[i].status == CHECK_SKIP) { label = "SKIP"; skipped++; }
+        else passed++;
+        printf("%s  %s: %s\n", label, checks[i].name, checks[i].detail);
+    }
+    printf("Timing check: %d passed, %d failed, %d skipped\n", passed, failed, skipped);
+    if (failed > 0)
+        return makeErrorFmtMsgReturn(ERR_ROOT, "timing check failed: %d of %d checks failed", failed, numChecks);
+
+    return makeOkReturn();
+}
+
 // Configure Satellites only...
 static slReturn actionConfigSatellites(const optionDef_slOptions* defs, const psloConfig* config) {
 
@@ -1809,6 +1844,15 @@ static optionDef_slOptions* getOptionDefs(clientData_slOptions* clientData) {
             "restore the GPS to its factory defaults, erasing its saved configuration; the GPS goes back to 9600 baud"
     };
 
+    optionDef_slOptions checkTimingDef = {
+            1, "check_timing", 0, argNone,                                      // max, long, short, arg
+            NULL, NULL, 0,                                                      // parser, ptrArg, intArg
+            NULL,                                                               // constrainer
+            actionCheckTiming,                                                  // action
+            NULL,                                                               // argument name
+            "check that the GPS matches the timing settings in gpsctl.conf and has a valid, accurate time; exits with an error if not"
+    };
+
     optionDef_slOptions configureForTimingDef = {
             1, "configure_for_timing", 0, argNone,                              // max, long, short, arg
             NULL, NULL, 0,                                                      // parser, ptrArg, intArg
@@ -1858,6 +1902,7 @@ static optionDef_slOptions* getOptionDefs(clientData_slOptions* clientData) {
             configureForGalileoDef,
             configureSatellitesDef,
             configureForTimingDef,
+            checkTimingDef,
             saveConfigDef,
             resetDef,
             echoDef,

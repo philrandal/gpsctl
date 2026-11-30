@@ -4,3 +4,7 @@
 #   PARAMS=-a -M 9600 -X 115200 --configure_for_timing   only try rates from 9600 to 115200
 # -a (autobaud) tries 921600 down to 9600 unless -M/-X (or "autobaud minimum"/"autobaud maximum" in gpsctl.conf) narrow it
 PARAMS=-q --configure_for_timing
+# After configuring, ublox-init runs gpsctl again with CHECK_PARAMS to check the receiver against gpsctl.conf and look at its
+# time (PASS/FAIL lines in "journalctl -u ublox-init").  A failed check is only reported: it never stops chrony or gpsd.
+# Set CHECK_PARAMS= (empty) to switch the check off.  It needs the receiver's rate: -a finds it, and -B tries it first.
+CHECK_PARAMS=-a -B 115200 --check_timing

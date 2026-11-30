@@ -50,6 +50,8 @@ and enables NMEA version 4.1 output for Galileo
   and polarity, and the antenna cable and RF group delays (`-Q config`), and the quantization error of the next pulse
   edge, the pulse's time base, and whether UTC parameters are available (`-Q fix`).  It does not measure the pulse
   itself; use `ppstest` (from the `pps-tools` package) for that.
+* Checks that the U-Blox GPS is set up for timing and has a good time (`--check_timing`): the receiver's settings against
+  `gpsctl.conf`, a valid fix and time, the time accuracy, and the time pulse's time base.
 * Configures the U-Blox GPS for maximum timing pulse accuracy (useful for building a stratum 1 NTP server
 based on the GPS' notion of time).
 * Disables NMEA RMC, VTG, GSA, GSV, GLL, GGA messages and enables ZDA (for NTP driver 20 mode 8)
@@ -100,7 +102,7 @@ with Raspberry Pi OS (NetworkManager); other setups may need adjusting.
 
 | file | install to | what it does |
 |---|---|---|
-| `etc/systemd/system/ublox-init.service` | `/etc/systemd/system/` | runs gpsctl at boot, before chrony and gpsd, with options from `/etc/default/gpsctl` |
+| `etc/systemd/system/ublox-init.service` | `/etc/systemd/system/` | runs gpsctl at boot, before chrony and gpsd, with options from `/etc/default/gpsctl`, then checks the timing setup and logs the result (`journalctl -u ublox-init`) |
 | `etc/systemd/system/chrony.service.d/wait-for-network.conf` | `/etc/systemd/system/chrony.service.d/` | starts chrony after `network-online.target` |
 | `etc/systemd/system/gpsd.service.d/override.conf` | `/etc/systemd/system/gpsd.service.d/` | starts gpsd after chrony |
 | `etc/systemd/system/ntp-hw-tune.service` | `/etc/systemd/system/` | sets the CPU governor to `performance` and turns EEE off on `eth0` (ignored where EEE is unsupported, e.g. the Pi 3B) |
@@ -159,6 +161,7 @@ less, and the network servers as `^-`.
         --galileo               configure the GPS for Galileo Satellites
         --satellites            configure the GPS Satellites only
         --configure_for_timing  configure the GPS for maximum timing precision
+        --check_timing          check that the GPS matches the timing settings in gpsctl.conf and has a valid, accurate time; exits with an error if not
         --save_config           save the GPS configuration to battery-backed RAM, and to flash, EEPROM and SPI flash if the module has them
         --reset                 reset the GPS
         --factory_reset=yes     restore the GPS to its factory defaults, erasing its saved configuration; the GPS goes back to 9600 baud
@@ -202,6 +205,37 @@ NMEA, and more when it is not, so narrowing the range or saying where to look fi
 * `-M, --minbaud` and `-X, --maxbaud` set the lowest and highest rate tried.  The defaults can be set in the
   `[gpsctl]` section of `gpsctl.conf` as `autobaud minimum` and `autobaud maximum`; the command line overrides the file.
   A minimum above the maximum is an error.  A `-B` rate outside the range is still tried first.
+
+### Checking the timing setup
+`gpsctl -a -B 115200 --check_timing` asks whether the receiver is set up for timing and has a good time, and prints
+one line per check.  For example:
+
+    PASS  Navigation engine: matches the configuration
+    PASS  Time pulse settings: matches the configuration
+    PASS  NMEA output: matches the configuration (RMC, ZDA on, the rest off)
+    PASS  Fix: valid, 3D, 13 satellites used
+    PASS  Time: valid and resolved
+    PASS  Time accuracy: 8 ns (limit 1000 ns)
+    PASS  Time pulse: UTC time base, UTC parameters available, next edge quantization error -8.415 ns
+    Timing check: 7 passed, 0 failed, 0 skipped
+
+* The first three compare the receiver with the settings in `gpsctl.conf`, the ones `--configure_for_timing` would
+  apply: the navigation engine (dynamic model, fix mode, elevation, DoP and accuracy masks, C/No thresholds, UTC
+  standard), the time pulse (delays, periods and lengths, and its fixed settings: enabled, locked to GNSS, aligned to the
+  top of the second, rising edge, UTC time grid), and which NMEA sentences are on.  A difference is described
+  (`dynamic model is Portable, the configuration says Stationary`); after the first three, the rest are only counted.
+  The fixed altitude is not compared (it only matters for 2D fixes), and neither are the satellite systems.
+* The last four look at the receiver now: a valid fix, a valid and fully resolved time, a time accuracy of at most
+  1000 ns (a receiver that has locked reports tens of nanoseconds), and the time pulse's time base being UTC with UTC
+  parameters available (from `-Q fix`'s time pulse line; `SKIP` if the receiver does not answer).
+* Any `FAIL` makes gpsctl exit with an error (`timing check failed: 1 of 7 checks failed`), so scripts can test it.
+  A `SKIP` is not a failure.  The output is plain text; `-j` does not change it.
+* Run it after `--configure_for_timing` (options run in a fixed order, so
+  `gpsctl -a -B 115200 --configure_for_timing --check_timing` does both).  Right after a cold start the receiver may
+  have no fix yet, so the live checks can fail until it has one.
+* `ublox-init.service` runs it after configuring, with the options in `CHECK_PARAMS` (`/etc/default/gpsctl`), and the
+  result is in the journal (`journalctl -u ublox-init`).  A failed check never stops chrony or gpsd from starting.
+  Set `CHECK_PARAMS=` to switch it off.
 
 ## Examples
 To autodetect the current baud rate, set the pi and u-blox module to 115200 baud, configure stationary mode, Galileo satellites, and NMEA ZDA output only, and to see what it's doing

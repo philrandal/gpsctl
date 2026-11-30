@@ -7,6 +7,14 @@
         GNSS) and whether UTC parameters are available, as an extra line after Accuracy and as a "time_pulse" object
         in JSON.  Receivers that do not answer TIM-TP are reported on as before, without the line.
     README: gpsctl reports the time pulse settings, it does not test the pulse (it never did since --test was removed)
+    New option --check_timing: checks that the receiver is set up for timing and has a good time, and prints one PASS,
+        FAIL or SKIP line per check.  It compares the navigation engine settings, the time pulse settings and the NMEA
+        sentences that are on with the timing settings in gpsctl.conf (the ones --configure_for_timing applies), and
+        looks at the live state: a valid fix, a valid and resolved time, a time accuracy within 1000 ns, and the time
+        pulse's time base (UTC, with UTC parameters available).  Any FAIL makes the run exit with an error.
+    ublox-init.service runs the check after configuring, with the new CHECK_PARAMS setting in /etc/default/gpsctl
+        (an empty CHECK_PARAMS switches it off), and logs the result to the journal; a failed check never stops chrony
+        or gpsd from starting.
 
 2026-11-28 - Phil Randal and Claude - Release 2.1.0
     Version numbers now follow semantic versioning (MAJOR.MINOR.PATCH): 2.1.0 follows 2.00 (= 2.0.0) and adds compatible
