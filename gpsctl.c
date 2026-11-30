@@ -34,7 +34,7 @@
  *
  * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-#define GPSCTL_VER "2.2.1"
+#define GPSCTL_VER "2.2.2"
 
 // TODO: make sure we free any allocated slBuffers!
 // TODO: add needed printfs for verbose mode...
@@ -1954,6 +1954,65 @@ static int getConfigBaud(const char *key, int notfound) {
 
 
 // The entry point for gpsctl...
+// What --version prints besides the number: when and for what this binary was built.  build.sh passes the build time in
+// UTC as GPSCTL_BUILD_DATE; without it (a plain gcc or CMake build) the compiler's __DATE__ and __TIME__ are used and
+// are the build machine's local time, which the text says...
+#if defined(__aarch64__)
+#define BUILD_ARCH "aarch64"
+#elif defined(__arm__)
+#define BUILD_ARCH "arm"
+#elif defined(__x86_64__)
+#define BUILD_ARCH "x86_64"
+#elif defined(__i386__)
+#define BUILD_ARCH "x86"
+#elif defined(__riscv) && (__riscv_xlen == 64)
+#define BUILD_ARCH "riscv64"
+#elif defined(__riscv)
+#define BUILD_ARCH "riscv32"
+#else
+#define BUILD_ARCH "unknown"
+#endif
+
+#if defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)
+#define BUILD_ENDIAN "big-endian"
+#else
+#define BUILD_ENDIAN "little-endian"
+#endif
+
+#if defined(__clang__)
+#define BUILD_COMPILER "clang " __clang_version__
+#elif defined(__GNUC__)
+#define BUILD_COMPILER "gcc " __VERSION__
+#else
+#define BUILD_COMPILER "unknown"
+#endif
+
+// Builds the text that follows "gpsctl version " (slOptions prints it as is, so extra lines are fine).  Static, so it
+// lives for the whole run...
+static char* versionText(void) {
+    static char text[ 512 ];
+#ifdef GPSCTL_BUILD_DATE
+    const char* built = GPSCTL_BUILD_DATE;
+    const char* zone = "";
+#else
+    // __DATE__ is "Mmm dd yyyy"; show it as yyyy-mm-dd like the Changelog...
+    char built[ 64 ] = "unknown";
+    char mon[ 4 ];
+    int day, year;
+    const char* months = "JanFebMarAprMayJunJulAugSepOctNovDec";
+    if (sscanf(__DATE__, "%3s %d %d", mon, &day, &year) == 3) {
+        const char* at = strstr(months, mon);
+        if (at != NULL)
+            snprintf(built, sizeof built, "%04d-%02d-%02d %s", year, (int) ((at - months) / 3) + 1, day, __TIME__);
+    }
+    const char* zone = " (local time)";
+#endif
+    snprintf(text, sizeof text, "%s\nbuilt %s%s\narchitecture %s, %d-bit, %s\ncompiler %s",
+             GPSCTL_VER, built, zone, BUILD_ARCH, (int) (sizeof(void*) * 8), BUILD_ENDIAN, BUILD_COMPILER);
+    return text;
+}
+
+
 int main(int argc, char *argv[]) {
     char *inifile = "/etc/gpsctl.conf";
     // initialize our client data structure, and set defaults...
@@ -1983,7 +2042,7 @@ int main(int argc, char *argv[]) {
             constrainNoExtras, constrainBaudRange,              // before, after constraint-checking functions...
             actionSetup, actionTeardown,                        // before, after action functions.
             "gpsctl",                                           // name of gpsctl...
-            GPSCTL_VER,                                         // version of gpsctl...
+            versionText(),                                      // version of gpsctl (with its build details)...
             exampleText,                                        // usage examples...
             SL_OPTIONS_CONFIG_NORMAL,                           // slOptions configuration options...
             actionRecover                                       // action failure recovery function...
