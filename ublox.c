@@ -1398,8 +1398,8 @@ extern slReturn ubxCheckTiming(int fdPort, int verbosity, ubxCheck* checks, int*
     if ((int) cfg.mode != expMode)
         addMismatch(&nav, "fix mode is %s, the configuration says %s", getFixModeName(cfg.mode), getFixModeName((fixMode) expMode));
     CHECK_NUM(&nav, "minimum elevation", " degrees", cfg.minElevDeg, getConfigInt("navigation engine:minimum elevation", 20, -90, 90));
-    CHECK_NUM(&nav, "position DoP mask", " (0.1)", llround(cfg.pDoP * 10.0), scaleRound(getConfigDouble("navigation engine:position dop mask", 10, 0.0, 6553.5), 10.0));
-    CHECK_NUM(&nav, "time DoP mask", " (0.1)", llround(cfg.tDoP * 10.0), scaleRound(getConfigDouble("navigation engine:time dop mask", 10, 0.0, 6553.5), 10.0));
+    CHECK_NUM(&nav, "position DoP mask", " (0.1)", scaleRound(cfg.pDoP, 10.0), scaleRound(getConfigDouble("navigation engine:position dop mask", 10, 0.0, 6553.5), 10.0));
+    CHECK_NUM(&nav, "time DoP mask", " (0.1)", scaleRound(cfg.tDoP, 10.0), scaleRound(getConfigDouble("navigation engine:time dop mask", 10, 0.0, 6553.5), 10.0));
     CHECK_NUM(&nav, "position accuracy mask", " m", cfg.pAccM, getConfigInt("navigation engine:position accuracy mask", 40, 0, 65535));
     CHECK_NUM(&nav, "time accuracy mask", " m", cfg.tAccM, getConfigInt("navigation engine:time accuracy mask", 40, 0, 65535));
     CHECK_NUM(&nav, "static hold threshold", " cm/s", cfg.staticHoldThreshCmS, getConfigInt("navigation engine:static hold threshold", 0, 0, 255));
@@ -1458,7 +1458,7 @@ extern slReturn ubxCheckTiming(int fdPort, int verbosity, ubxCheck* checks, int*
             strncat(onList, timingNmeaMsgs[i].name, sizeof(onList) - strlen(onList) - 1);
         }
     }
-    char nmOk[ 96 ];
+    char nmOk[ 128 ];
     snprintf(nmOk, sizeof(nmOk), "matches the configuration (%s on, the rest off)", (onList[0] != 0) ? onList : "none");
     if (onList[0] == 0) snprintf(nmOk, sizeof(nmOk), "matches the configuration (all off)");
     setMismatchCheck(&checks[n++], "NMEA output", &nm, nmOk);
