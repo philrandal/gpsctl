@@ -60,7 +60,7 @@ struct psloConfig {
     action_slOptions* beforeAction;     // optional action function to call BEFORE calling any per-option action functions
     action_slOptions* afterAction;      // optional action function to call AFTER calling all other per-option action functions
     char* name;                         // a client-defined program name
-    char* version;                      // a client-defined string representing the version of the program
+    char* version;                      // a client-defined string representing the version of the program (may have several lines; printed after "<name> version ")
     char* addedInfo;                    // a client-defined string giving additional information about using the program
     int options;                        // options for the behavior of slOptions
     action_slOptions* recoverAction;    // optional action function to call when one fails; returns Ok to retry it
