@@ -1,3 +1,11 @@
+2026-11-30 - Phil Randal and Claude - Release 2.2.1
+    etc/default/gpsctl now sets PARAMS=-a -B 115200 --configure_for_timing and CHECK_PARAMS=-a -B 115200 --check_timing,
+        the same as the defaults in ublox-init.service.  The shipped file had PARAMS=-q --configure_for_timing, which
+        skips autobaud and so cannot find a receiver that is not at the rate in gpsctl.conf (after a factory reset, say).
+        The comments say that only settings that differ from the unit's defaults are needed.
+    Tested on a real M8 at boot: with the receiver at factory defaults and no configure step, the check logged three
+        FAIL lines and "timing check failed: 3 of 7 checks failed", and chrony and gpsd still started.
+
 2026-11-29 - Phil Randal and Claude - Release 2.2.0
     -a -B <rate> now sends a single UBX poll at that rate before anything else.  Before, the listening pass tried -B
         first but could only hear a receiver whose NMEA output was on, so with NMEA off at that rate every other rate
