@@ -8,6 +8,7 @@
 #define _DARWIN_C_SOURCE
 #define _POSIX_C_SOURCE 199309L
 
+#include <errno.h>
 #include <limits.h>
 #include <math.h>
 #include "ublox.h"
@@ -713,9 +714,16 @@ extern int getConfigInt(const char *key, long notfound, long min, long max) {
     if (text == NULL) return (int) notfound;                         // not in the configuration: the default
 
     char *end;
+    errno = 0;
     long value = strtol(text, &end, 0);
+    bool rangeError = (errno == ERANGE);   // overflow/underflow: value is LONG_MAX or LONG_MIN
     if ((end == text) || (*end != 0)) {
         fprintf(stderr, "Warning: %s = \"%s\" is not a whole number; using the default (%ld)\n", key, text, notfound);
+        return (int) notfound;
+    }
+    if (rangeError) {
+        fprintf(stderr, "Warning: %s = \"%s\" is outside the range of a long; using the default (%ld)\n",
+                key, text, notfound);
         return (int) notfound;
     }
     if ((value < min) || (value > max)) {
