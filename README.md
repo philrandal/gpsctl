@@ -382,8 +382,9 @@ fixes only.  Earlier releases (up to 2.00) used two-part numbers; 2.00 correspon
     architecture aarch64, 64-bit, little-endian
     compiler gcc 12.2.0
 
-The build time is in UTC when the program was built with `build.sh`; a build without it (plain `gcc` or CMake) shows the
-build machine's local time, and says so.
+The build time is in UTC; `build.sh` and the CMake build take it from `SOURCE_DATE_EPOCH` when that is set, so a packaged
+build is reproducible.  A plain `gcc` build, with no build system to supply a time, shows `unknown` (and can be given one
+with `-DGPSCTL_BUILD_DATE='"yyyy-mm-dd hh:mm:ss UTC"'`).
 
 ## Why did you fork it, Phil?
 

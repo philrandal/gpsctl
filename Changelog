@@ -1,3 +1,6 @@
+2026-12-01 - Phil Randal and DeepSeek - Unreleased
+    Improve build date timestamping using SOURCE_DATE_EPOCH so you can build multiple targets with same build info.
+
 2026-12-01 - Phil Randal and Claude - Release 2.2.3
     A satellite system whose "minimum channels" is above its "maximum channels" in gpsctl.conf is now reported on stderr
         ("Warning: gps:minimum channels = 12 is above gps:maximum channels = 8; using the defaults (8 and 16)") and both

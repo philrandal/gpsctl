@@ -1950,9 +1950,9 @@ static int getConfigBaud(const char *key, int notfound) {
 
 
 // The entry point for gpsctl...
-// What --version prints besides the number: when and for what this binary was built.  build.sh passes the build time in
-// UTC as GPSCTL_BUILD_DATE; without it (a plain gcc or CMake build) the compiler's __DATE__ and __TIME__ are used and
-// are the build machine's local time, which the text says...
+// What --version prints besides the number: when and for what this binary was built.  build.sh and CMake pass the build
+// time in UTC as GPSCTL_BUILD_DATE (both honour SOURCE_DATE_EPOCH); without it a plain gcc build says "unknown" rather
+// than embedding the compiler's __DATE__ and __TIME__, so that the binary does not change from build to build...
 #if defined(__aarch64__)
 #define BUILD_ARCH "aarch64"
 #elif defined(__arm__)
@@ -1989,22 +1989,12 @@ static char* versionText(void) {
     static char text[ 512 ];
 #ifdef GPSCTL_BUILD_DATE
     const char* built = GPSCTL_BUILD_DATE;
-    const char* zone = "";
 #else
-    // __DATE__ is "Mmm dd yyyy"; show it as yyyy-mm-dd like the Changelog...
-    char built[ 64 ] = "unknown";
-    char mon[ 4 ];
-    int day, year;
-    const char* months = "JanFebMarAprMayJunJulAugSepOctNovDec";
-    if (sscanf(__DATE__, "%3s %d %d", mon, &day, &year) == 3) {
-        const char* at = strstr(months, mon);
-        if (at != NULL)
-            snprintf(built, sizeof built, "%04d-%02d-%02d %s", year, (int) ((at - months) / 3) + 1, day, __TIME__);
-    }
-    const char* zone = " (local time)";
+    // No build system passed a date: do not fall back to __DATE__ or __TIME__, which would make every build different.
+    const char* built = "unknown";
 #endif
-    snprintf(text, sizeof text, "%s\nbuilt %s%s\narchitecture %s, %d-bit, %s\ncompiler %s",
-             GPSCTL_VER, built, zone, BUILD_ARCH, (int) (sizeof(void*) * 8), BUILD_ENDIAN, BUILD_COMPILER);
+    snprintf(text, sizeof text, "%s\nbuilt %s\narchitecture %s, %d-bit, %s\ncompiler %s",
+             GPSCTL_VER, built, BUILD_ARCH, (int) (sizeof(void*) * 8), BUILD_ENDIAN, BUILD_COMPILER);
     return text;
 }
 
