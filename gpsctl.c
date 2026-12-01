@@ -107,14 +107,10 @@ static slReturn setSyncMethod(const char* arg, clientData_slOptions* clientData)
     // if no argument was supplied, don't do anything at all...
     if (arg == NULL) return makeOkReturn();
 
-    // an empty argument would match the first method below (strncmp of zero characters always succeeds), so
-    // treat it as unrecognized instead...
-    if (*arg == 0)
-        return makeErrorFmtMsgReturn(ERR_ROOT, "\"%s\" is not a recognized synchronization method", arg);
-
-    // otherwise, try to match the argument...
+    // otherwise, the argument must be one of the method names in full (a prefix such as "u" is not accepted, and neither is
+    // an empty argument)...
     for (size_t i = 0; i < ARRAY_SIZE(syncTypeRecs); i++) {
-        if (0 == strncmp(arg, syncTypeRecs[i].name, strlen(arg))) {
+        if (0 == strcmp(arg, syncTypeRecs[i].name)) {
             clientData->syncMethod = syncTypeRecs[i].type;
             return makeOkReturn();
         }

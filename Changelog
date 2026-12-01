@@ -4,6 +4,8 @@
         values fall back to that system's defaults, as for any other bad setting.  Before, the receiver was sent the
         contradictory pair.  All seven systems are checked when the GNSS configuration is set (--satellites, --galileo),
         enabled or not.
+    The method given to -a/--autobaud and -s/--sync must now be "ascii", "nmea" or "ubx" in full.  Any prefix ("u",
+        "asc") was accepted before, which the documentation never said; an empty or longer word is still an error.
 
 2026-11-30 - Phil Randal and Claude - Release 2.2.2
     -V, --version now also says when and for what the program was built: the build time (UTC when built with build.sh,
