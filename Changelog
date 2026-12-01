@@ -1,3 +1,12 @@
+2026-12-01 - Phil Randal and Claude - Release 2.2.3
+    A satellite system whose "minimum channels" is above its "maximum channels" in gpsctl.conf is now reported on stderr
+        ("Warning: gps:minimum channels = 12 is above gps:maximum channels = 8; using the defaults (8 and 16)") and both
+        values fall back to that system's defaults, as for any other bad setting.  Before, the receiver was sent the
+        contradictory pair.  All seven systems are checked when the GNSS configuration is set (--satellites, --galileo),
+        enabled or not.
+    The method given to -a/--autobaud and -s/--sync must now be "ascii", "nmea" or "ubx" in full.  Any prefix ("u",
+        "asc") was accepted before, which the documentation never said; an empty or longer word is still an error.
+
 2026-11-30 - Phil Randal and Claude - Release 2.2.2
     -V, --version now also says when and for what the program was built: the build time (UTC when built with build.sh,
         which passes it in; otherwise the build machine's local time, marked as such), the architecture with its word

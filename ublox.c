@@ -850,6 +850,21 @@ static int getConfigChannels(const char *key, int notfound) {
 }
 
 
+// Reads a satellite system's minimum and maximum channel counts.  The receiver reserves at least the minimum and uses at
+// most the maximum, so a minimum above the maximum is a mistake in the configuration: it is reported (on stderr) and the
+// defaults are used for both, as for any other bad value.  The check is made for every system, enabled or not...
+static void getConfigChannelRange(const char *minKey, const char *maxKey, int minDefault, int maxDefault, int *minch, int *maxch) {
+    *minch = getConfigChannels(minKey, minDefault);
+    *maxch = getConfigChannels(maxKey, maxDefault);
+    if (*minch > *maxch) {
+        fprintf(stderr, "Warning: %s = %d is above %s = %d; using the defaults (%d and %d)\n",
+                minKey, *minch, maxKey, *maxch, minDefault, maxDefault);
+        *minch = minDefault;
+        *maxch = maxDefault;
+    }
+}
+
+
 // Configure satellites
 // Sleep for a number of milliseconds.
 static void sleepMs(int ms) {
@@ -1020,8 +1035,7 @@ extern slReturn ubxConfigSatellites(int fdPort, int verbosity) {
                 put_uint32_slBuffer(b, o + 4, flags);
 
                 // set our min and max channels...
-                minch = getConfigChannels("gps:minimum channels", 8);
-                maxch = getConfigChannels("gps:maximum channels", 16);
+                getConfigChannelRange("gps:minimum channels", "gps:maximum channels", 8, 16, &minch, &maxch);
                 put_uint8_slBuffer(b, o + 1,  minch);  // min of 8...
                 put_uint8_slBuffer(b, o + 2,  maxch);  // max of 16...
 
@@ -1035,8 +1049,7 @@ extern slReturn ubxConfigSatellites(int fdPort, int verbosity) {
                 put_uint32_slBuffer(b, o + 4, flags);
 
                 // set our min and max channels...
-                minch = getConfigChannels("sbas:minimum channels", 1);
-                maxch = getConfigChannels("sbas:maximum channels", 3);
+                getConfigChannelRange("sbas:minimum channels", "sbas:maximum channels", 1, 3, &minch, &maxch);
                 put_uint8_slBuffer(b, o + 1,  minch);  // min of 8...
                 put_uint8_slBuffer(b, o + 2,  maxch);  // max of 16...
 
@@ -1049,8 +1062,7 @@ extern slReturn ubxConfigSatellites(int fdPort, int verbosity) {
                 put_uint32_slBuffer(b, o + 4, flags);
 
                 // set our min and max channels...
-                minch = getConfigChannels("galileo:minimum channels", 4);
-                maxch = getConfigChannels("galileo:maximum channels", 8);
+                getConfigChannelRange("galileo:minimum channels", "galileo:maximum channels", 4, 8, &minch, &maxch);
                 put_uint8_slBuffer(b, o + 1,  minch);  // min of 4...
                 put_uint8_slBuffer(b, o + 2,  maxch);  // max of 8...
 
@@ -1063,8 +1075,7 @@ extern slReturn ubxConfigSatellites(int fdPort, int verbosity) {
                 put_uint32_slBuffer(b, o + 4, flags);
 
                 // set our min and max channels...
-                minch = getConfigChannels("beidou:minimum channels", 8);
-                maxch = getConfigChannels("beidou:maximum channels", 16);
+                getConfigChannelRange("beidou:minimum channels", "beidou:maximum channels", 8, 16, &minch, &maxch);
                 put_uint8_slBuffer(b, o + 1,  minch);  // min of 8...
                 put_uint8_slBuffer(b, o + 2,  maxch);  // max of 16...
 
@@ -1078,8 +1089,7 @@ extern slReturn ubxConfigSatellites(int fdPort, int verbosity) {
                 put_uint32_slBuffer(b, o + 4, flags);
 
                 // set our min and max channels...
-                minch = getConfigChannels("imes:minimum channels", 0);
-                maxch = getConfigChannels("imes:maximum channels", 8);
+                getConfigChannelRange("imes:minimum channels", "imes:maximum channels", 0, 8, &minch, &maxch);
                 put_uint8_slBuffer(b, o + 1,  minch);  // min of 0...
                 put_uint8_slBuffer(b, o + 2,  maxch);  // max of 8...
 
@@ -1093,8 +1103,7 @@ extern slReturn ubxConfigSatellites(int fdPort, int verbosity) {
                 put_uint32_slBuffer(b, o + 4, flags);
 
                 // set our min and max channels...
-                minch = getConfigChannels("qzss:minimum channels", 0);
-                maxch = getConfigChannels("qzss:maximum channels", 3);
+                getConfigChannelRange("qzss:minimum channels", "qzss:maximum channels", 0, 3, &minch, &maxch);
                 put_uint8_slBuffer(b, o + 1,  minch);  // min of 0...
                 put_uint8_slBuffer(b, o + 2,  maxch);  // max of 3...
 
@@ -1107,8 +1116,7 @@ extern slReturn ubxConfigSatellites(int fdPort, int verbosity) {
                 put_uint32_slBuffer(b, o + 4, flags);
 
                 // set our min and max channels...
-                minch = getConfigChannels("glonass:minimum channels", 8);
-                maxch = getConfigChannels("glonass:maximum channels", 14);
+                getConfigChannelRange("glonass:minimum channels", "glonass:maximum channels", 8, 14, &minch, &maxch);
                 put_uint8_slBuffer(b, o + 1,  minch);  // min of 8...
                 put_uint8_slBuffer(b, o + 2,  maxch);  // max of 14...
 
