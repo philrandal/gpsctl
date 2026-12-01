@@ -34,7 +34,7 @@
  *
  * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-#define GPSCTL_VER "2.2.3"
+#define GPSCTL_VER "2.3.0"
 
 // TODO: make sure we free any allocated slBuffers!
 // TODO: add needed printfs for verbose mode...
@@ -1949,7 +1949,6 @@ static int getConfigBaud(const char *key, int notfound) {
 }
 
 
-// The entry point for gpsctl...
 // What --version prints besides the number: when and for what this binary was built.  build.sh and CMake pass the build
 // time in UTC as GPSCTL_BUILD_DATE (both honour SOURCE_DATE_EPOCH); without it a plain gcc build says "unknown" rather
 // than embedding the compiler's __DATE__ and __TIME__, so that the binary does not change from build to build...
@@ -1999,6 +1998,7 @@ static char* versionText(void) {
 }
 
 
+// The entry point for gpsctl...
 int main(int argc, char *argv[]) {
     char *inifile = "/etc/gpsctl.conf";
     // initialize our client data structure, and set defaults...
@@ -2017,7 +2017,9 @@ int main(int argc, char *argv[]) {
         }
     }
     clientData.verbosity  = getConfigInt("gpsctl:verbosity", 1, INT_MIN, INT_MAX);               // (any int, but it must be a number)
-    clientData.syncMethod = (syncType) getConfigInt("gpsctl:sync method", syncUBX, syncASCII, syncUBX);
+    static const configName syncMethodNames[] = { { "ascii", syncASCII }, { "nmea", syncNMEA }, { "ubx", syncUBX } };
+    clientData.syncMethod = (syncType) getConfigChoice("gpsctl:sync method", syncUBX, syncASCII, syncUBX, syncMethodNames,
+                                                       ARRAY_SIZE(syncMethodNames), ARRAY_SIZE(syncMethodNames));
     clientData.minBaud = getConfigBaud("gpsctl:autobaud minimum", clientData.minBaud);
     clientData.maxBaud = getConfigBaud("gpsctl:autobaud maximum", clientData.maxBaud);
     clientData.nmea =   getConfigBool("nmea:enabled", -1);

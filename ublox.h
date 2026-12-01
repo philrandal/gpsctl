@@ -247,6 +247,10 @@ slReturn ubxReset( int fdPort, int verbosity );
 slReturn ubxFactoryReset( int fdPort, int verbosity );
 int getConfigBool( const char *key, int notfound );
 int getConfigInt( const char *key, long notfound, long min, long max );
+
+// A name that a setting may be written as in gpsctl.conf, instead of its number; see getConfigChoice().
+typedef struct { const char *name; int value; } configName;
+int getConfigChoice( const char *key, long notfound, long min, long max, const configName *names, size_t count, size_t canonical );
 double getConfigDouble( const char *key, double notfound, double min, double max );
 slReturn ubxConfigNMEAVersion( int fdPort, int verbosity, uint8_t nmeaVersion );
 slReturn ubxConfigSatellites( int fdPort, int verbosity );

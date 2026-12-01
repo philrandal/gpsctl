@@ -1,4 +1,4 @@
-<h1 align="center"><b>gpsctl 2.2.3</b></h1>
+<h1 align="center"><b>gpsctl 2.3.0</b></h1>
 
 ## What is gpsctl?
 *gpsctl* is a utility program written for Raspberry Pi computers using a U-Blox GPS board.  The
@@ -64,7 +64,7 @@ The only dependencies *gpsctl* has (other than the standard C library) is on the
 
 ## Is there a Rust version?
 Yes: [gpsctl-rs](https://github.com/philrandal/gpsctl-rs) is a Rust port with the same options, configuration
-file, output and exit status as this program (it follows release 2.2.3).  It uses only the Rust standard library,
+file, output and exit status as this program (it follows release 2.3.0).  It uses only the Rust standard library,
 and comes with a `build.sh` that builds a 64-bit Raspberry Pi (aarch64) binary.  This C version remains the reference.
 
 ## Why is *gpsctl*'s code so awful?
@@ -277,7 +277,7 @@ To view the current u-blox config
     #
     [gpsctl]
     port = /dev/ttyAMA0
-    # sync method: ASCII = 1, NMEA = 2, UBX = 3
+    # sync method: ascii = 1, nmea = 2, ubx = 3 (write the number or the name)
     sync method = 3
     verbosity = 0
     # the range of baud rates that -a (autobaud) tries; -M and -X on the command line override these
@@ -340,8 +340,10 @@ To view the current u-blox config
 
     [Navigation Engine]
     # Dynamic model: Portable = 0, Stationary = 2, Pedestrian = 3, Automotive = 4, Sea = 5, Air1G = 6, Air2G = 7, Air4G = 8, Watch = 9, Bike = 10
+    # (write the number or the name, in any case: 2, Stationary or stationary)
     Dynamic model =                2
     # Fix mode: 2D only = 1, 3D only = 2, auto 2D/3D = 3
+    # (write the number or the name, in any case)
     Fix mode =                     2
     Fixed altitude (2D) =          0.00 ; meters
     Fixed altitude variance (2D) = 0.0000 ; meters^2
@@ -355,7 +357,9 @@ To view the current u-blox config
     Threshold above C/No =         8 ; satellites
     C/No threshold =               20 ; dBHz
     Static hold max distance =     0 ; meters
-    # UTC Standard: Auto = 0, USNO = 3, EU = 5, GLONASS = 6, BeiDou = 7, NPLI = 8, NICT = 9
+    # UTC standard: Auto = 0, USNO = 3, GLONASS = 6, BeiDou = 7 (write the number or the name, in any case)
+    # u-blox documents only those four for the u-blox 8 (protocol 15 to 23; BeiDou needs protocol 16 or later).  The
+    # numbers EU = 5, NPLI = 8 and NICT = 9 are accepted too, but belong to newer receivers and an M8 may ignore them.
     UTC standard =                 3
 
     [Time Pulse]
@@ -377,7 +381,7 @@ fixes only.  Earlier releases (up to 2.00) used two-part numbers; 2.00 correspon
 
 `gpsctl -V` (or `--version`) also says when and for what the program was built, which helps when reporting a problem:
 
-    gpsctl version 2.2.3
+    gpsctl version 2.3.0
     built 2026-11-30 12:41:07 UTC
     architecture aarch64, 64-bit, little-endian
     compiler gcc 12.2.0

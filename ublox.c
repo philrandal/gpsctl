@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <limits.h>
 #include <math.h>
+#include <strings.h>
 #include "ublox.h"
 
 // for best time pulse:
@@ -733,6 +734,49 @@ extern int getConfigInt(const char *key, long notfound, long min, long max) {
     return (int) value;
 }
 
+// True if the text between start and start + length is the name, ignoring case.
+static bool sameName(const char *start, size_t length, const char *name) {
+    return (strlen(name) == length) && (strncasecmp(start, name, length) == 0);
+}
+
+
+// Reads a setting that may be written as a number or as one of a few names ("Stationary" for dynamic model 2, say).
+// names has count entries; the first `canonical` are the names the messages mention, the rest are other spellings that
+// are accepted too (the ones -Q config prints).  A name is matched whole, ignoring case and any spaces around it.  Text
+// that is neither a name nor a number is reported (on stderr) and the default is used; a number is read and range
+// checked by getConfigInt(), as before, so every file that worked still does.
+extern int getConfigChoice(const char *key, long notfound, long min, long max, const configName *names, size_t count, size_t canonical) {
+    const char *text = iniparser_getstring(gpsctlConf, key, NULL);
+    if (text == NULL) return (int) notfound;                         // not in the configuration: the default
+
+    // look for a name (ignoring spaces around it)...
+    const char *start = text;
+    while (isspace((unsigned char) *start)) start++;
+    size_t length = strlen(start);
+    while ((length > 0) && isspace((unsigned char) start[length - 1])) length--;
+    for (size_t i = 0; i < count; i++)
+        if (sameName(start, length, names[i].name))
+            return names[i].value;
+
+    // not a name, so it has to be a number (which getConfigInt() checks); say so if it isn't one...
+    char *end;
+    (void) strtol(text, &end, 0);
+    if ((end == text) || (*end != 0)) {
+        char list[ 256 ] = "";
+        char defName[ 64 ];
+        snprintf(defName, sizeof defName, "%ld", notfound);
+        for (size_t i = 0; i < canonical; i++) {
+            if (i > 0) strncat(list, ", ", sizeof list - strlen(list) - 1);
+            strncat(list, names[i].name, sizeof list - strlen(list) - 1);
+            if (names[i].value == notfound) snprintf(defName, sizeof defName, "%s", names[i].name);
+        }
+        fprintf(stderr, "Warning: %s = \"%s\" is not a number or a recognised name (use %s); using the default (%s)\n",
+                key, text, list, defName);
+        return (int) notfound;
+    }
+    return getConfigInt(key, notfound, min, max);
+}
+
 
 // Reads a decimal setting from the configuration, as strictly as getConfigInt() reads an integer.  iniparser_getdouble()
 // uses atof(), which reads "abc" as 0 and "2.5m" as 2.5, so a typo quietly became a setting.  Text that isn't entirely a
@@ -808,8 +852,12 @@ enum { EU_UTC = 5, NPLI_UTC = 8, NICT_UTC = 9 };
 
 // Reads the UTC standard from the configuration.  It is a U1, but only these values mean anything to the receiver, so a
 // typo is reported (on stderr) and the default used, rather than sent.
+static const configName utcStandardNames[] = {
+    { "Auto", AutoUTC }, { "USNO", USNO_UTC }, { "GLONASS", GLONASS_UTC }, { "BeiDou", BeiDou_UTC },
+};
+
 static int getConfigUTCStandard(const char *key, int notfound) {
-    int utc = getConfigInt(key, notfound, 0, 255);
+    int utc = getConfigChoice(key, notfound, 0, 255, utcStandardNames, ARRAY_SIZE(utcStandardNames), ARRAY_SIZE(utcStandardNames));
     switch (utc) {
         case AutoUTC:
         case USNO_UTC:
@@ -830,8 +878,16 @@ static int getConfigUTCStandard(const char *key, int notfound) {
 // Reads the dynamic model from the configuration.  The model is a U1, so 0..255 all fit the field, but u-blox defines
 // only 0 (portable) and 2..10 (1 is not used); a receiver refuses the rest.  Check the published values rather than the
 // width of the field, so a typo is reported instead of sent.  (Bike, 10, needs protocol 19.20 or newer.)
+static const configName dynamicModelNames[] = {
+    { "Portable", Portable }, { "Stationary", Stationary }, { "Pedestrian", Pedestrian }, { "Automotive", Automotive },
+    { "Sea", Sea }, { "Air1G", Air1G }, { "Air2G", Air2G }, { "Air4G", Air4G }, { "Watch", Watch }, { "Bike", Bike },
+    // (the longer spellings that -Q config prints; not mentioned in the messages)...
+    { "Air (less than 1G acceleration)", Air1G }, { "Air (less than 2G acceleration)", Air2G },
+    { "Air (less than 4G acceleration)", Air4G },
+};
+
 static int getConfigDynamicModel(const char *key, int notfound) {
-    int model = getConfigInt(key, notfound, Portable, Bike);
+    int model = getConfigChoice(key, notfound, Portable, Bike, dynamicModelNames, ARRAY_SIZE(dynamicModelNames), 10);
     switch (model) {
         case Portable:
         case Stationary:
@@ -849,6 +905,14 @@ static int getConfigDynamicModel(const char *key, int notfound) {
                     key, model, notfound);
             return notfound;
     }
+}
+
+
+// Reads the fix mode from the configuration: a number from 1 to 3 or one of the names -Q config prints.
+static const configName fixModeNames[] = { { "2D only", Only2D }, { "3D only", Only3D }, { "Auto 2D/3D", Auto2D3D } };
+
+static int getConfigFixMode(const char *key, int notfound) {
+    return getConfigChoice(key, notfound, Only2D, Auto2D3D, fixModeNames, ARRAY_SIZE(fixModeNames), ARRAY_SIZE(fixModeNames));
 }
 
 
@@ -1248,7 +1312,7 @@ extern slReturn ubxConfigNavEngine(int fdPort, int verbosity) {
     slBuffer* b = nav5Msg.body;
     put_uint16_slBuffer(b,  0, 0x05F7);  // configure all settings (including DGPS/DGNSS)...
     put_uint8_slBuffer(b,  2, getConfigDynamicModel("navigation engine:dynamic model", Stationary));                 // use stationary mode...
-    put_uint8_slBuffer(b,  3, getConfigInt("navigation engine:fix mode", Only3D, Only2D, Auto2D3D));               // use any mode...
+    put_uint8_slBuffer(b,  3, getConfigFixMode("navigation engine:fix mode", Only3D));               // use any mode...
     put_uint32_slBuffer(b,  4, (uint32_t) scaleRound(getConfigDouble("navigation engine:fixed altitude (2d)", 0, -21474836.48, 21474836.47), 100.0));// fixed altitude for 2D (not used)...
     put_uint32_slBuffer(b,  8, (uint32_t) scaleRound(getConfigDouble("navigation engine:fixed altitude variance (2d)", 0, 0.0, 429496.7295), 10000.0));  // fixed altitude variance for 2D (1 m^2)...
     put_uint8_slBuffer(b, 12, getConfigInt("navigation engine:minimum elevation", 20, -90, 90));                         // minimum elevation is 5 degrees...
@@ -1398,8 +1462,10 @@ extern slReturn ubxCheckTiming(int fdPort, int verbosity, ubxCheck* checks, int*
     ubxConfig cfg;
     memset(&cfg, 0, sizeof(cfg));
     slReturn gcResp = ubxGetConfig(fdPort, verbosity, &cfg);
-    if (isErrorReturn(gcResp))
+    if (isErrorReturn(gcResp)) {
+        free(cfg.gnss);  // ubxGetConfig() may have allocated it before failing on a later message...
         return makeErrorMsgReturn(ERR_CAUSE(gcResp), "problem getting the GPS configuration to check");
+    }
     freeReturn(gcResp);
     free(cfg.gnss);
 
@@ -1410,7 +1476,7 @@ extern slReturn ubxCheckTiming(int fdPort, int verbosity, ubxCheck* checks, int*
         addMismatch(&nav, "dynamic model is %s, the configuration says %s", getDynamicModelName(cfg.model), getDynamicModelName((dynModel) expModel));
     // (the fixed altitude and its variance are left out: they only matter for 2D fixes, and the receiver does not take
     // the variance from the settings message, so it would always differ)
-    int expMode = getConfigInt("navigation engine:fix mode", Only3D, Only2D, Auto2D3D);
+    int expMode = getConfigFixMode("navigation engine:fix mode", Only3D);
     if ((int) cfg.mode != expMode)
         addMismatch(&nav, "fix mode is %s, the configuration says %s", getFixModeName(cfg.mode), getFixModeName((fixMode) expMode));
     CHECK_NUM(&nav, "minimum elevation", " degrees", cfg.minElevDeg, getConfigInt("navigation engine:minimum elevation", 20, -90, 90));

@@ -1,6 +1,16 @@
-2026-12-01 - Phil Randal and DeepSeek - Unreleased
+2026-12-01 - Phil Randal, DeepSeek and Claude - Release 2.3.0
     Improve build date timestamping using SOURCE_DATE_EPOCH so you can build multiple targets with same build info.
     Reset errno before strtol() and check for ERANGE afterwards
+    ubxCheckTiming() now frees the GNSS configuration array when ubxGetConfig() fails part way (it leaked on that path).
+    In gpsctl.conf, "sync method", "dynamic model", "fix mode" and "utc standard" can now be written as a name as well as a
+        number: ascii, nmea or ubx; Portable, Stationary, Pedestrian, Automotive, Sea, Air1G, Air2G, Air4G, Watch or Bike
+        (and the longer "Air (less than 1G acceleration)" spellings that -Q config prints); "2D only", "3D only" or
+        "Auto 2D/3D"; Auto, USNO, GLONASS or BeiDou.  A name is matched whole, ignoring case and spaces around it.
+        Numbers work exactly as before, so no existing file changes meaning.  Text that is neither a number nor a name gives
+        a warning that lists the names, and the default is used.  New getConfigChoice() in ublox.c.
+    The UTC standard names are the four that u-blox documents for the u-blox 8 (protocol 15 to 23; the GNSS FW 3.01 release
+        notes call UTC(EU) "TBD" and do not mention NPLI).  EU = 5, NPLI = 8 and NICT = 9 are still accepted as numbers but
+        belong to newer receivers, and an M8 may ignore them: the comments in the etc/gpsctl.conf files and the README say so.
 
 2026-12-01 - Phil Randal and Claude - Release 2.2.3
     A satellite system whose "minimum channels" is above its "maximum channels" in gpsctl.conf is now reported on stderr
