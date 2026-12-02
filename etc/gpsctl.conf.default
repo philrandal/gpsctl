@@ -4,7 +4,7 @@
 [gpsctl]
 port = /dev/ttyAMA0
 # sync method: ascii = 1, nmea = 2, ubx = 3 (write the number or the name)
-sync method = 3
+sync method = ubx
 verbosity = 1
 # the range of baud rates that -a (autobaud) tries; -M and -X on the command line override these
 autobaud minimum = 9600
@@ -67,10 +67,10 @@ maximum channels=14
 [Navigation Engine]
 # Dynamic model: Portable = 0, Stationary = 2, Pedestrian = 3, Automotive = 4, Sea = 5, Air1G = 6, Air2G = 7, Air4G = 8, Watch = 9, Bike = 10
 # (write the number or the name, in any case: 2, Stationary or stationary)
-Dynamic model =                0
+Dynamic model =                Portable
 # Fix mode: 2D only = 1, 3D only = 2, auto 2D/3D = 3
 # (write the number or the name, in any case)
-Fix mode =                     3
+Fix mode =                     Auto 2D/3D
 Fixed altitude (2D) =          0.00 ; meters
 Fixed altitude variance (2D) = 1.0000 ; meters^2
 Minimum elevation =            5 ; degrees
@@ -86,7 +86,7 @@ Static hold max distance =     0 ; meters
 # UTC standard: Auto = 0, USNO = 3, GLONASS = 6, BeiDou = 7 (write the number or the name, in any case)
 # u-blox documents only those four for the u-blox 8 (protocol 15 to 23; BeiDou needs protocol 16 or later).  The
 # numbers EU = 5, NPLI = 8 and NICT = 9 are accepted too, but belong to newer receivers and an M8 may ignore them.
-UTC standard =                 0
+UTC standard =                 Auto
 
 [Time pulse]
 Antenna cable delay =          50 ; nanoseconds

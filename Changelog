@@ -1,7 +1,9 @@
-Unreleased - Phil Randal and Claude
+2026-12-02 - Phil Randal and Claude - Release 2.3.1
     The example gpsctl.conf and the README sample now use names for "sync method" (ubx), "Dynamic model" (Stationary),
         "Fix mode" (3D only) and "UTC standard" (USNO), the same settings as the numbers 3, 2, 2 and 3 they replace.
-        The comment lines above each still list the numbers.  No code change.
+        The comment lines above each still list the numbers.  The variant files gpsctl.conf.default, gpsctl.conf.loose and
+        gpsctl.conf.ublox use names too (ubx, Portable or Stationary, Auto 2D/3D, Auto or USNO).  No code change; the
+        version number moves to 2.3.1 so that the shipped files and the version text agree.
         Allow all RFC1918 subnets in example chrony.conf
 
 2026-12-01 - Phil Randal, DeepSeek and Claude - Release 2.3.0
