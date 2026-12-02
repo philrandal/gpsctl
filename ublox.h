@@ -64,6 +64,18 @@ typedef struct {
 
 } ubxFix;
 
+// The receiver's hardware status (UBX-MON-HW): the antenna supervisor, the interference monitor and the RF levels.  The
+// numbers are the receiver's own codes; the ubx...Name() functions below turn them into words...
+typedef struct {
+    unsigned int antenna_status;      // 0 initializing, 1 unknown, 2 OK, 3 short circuit, 4 open circuit
+    unsigned int antenna_power;       // 0 off, 1 on, 2 unknown
+    unsigned int jamming_state;       // 0 unknown or monitoring off, 1 OK, 2 warning, 3 critical
+    unsigned int jamming_indicator;   // continuous-wave jamming, 0 (none) to 255 (strong)
+    unsigned int noise_per_ms;        // noise level measured by the receiver core
+    unsigned int agc_count;           // automatic gain control, 0 to 8191 (the maximum, 8191, is 100%)
+} ubxHardware;
+#define UBX_AGC_MAX 8191
+
 typedef struct {
     char *software;
     char *hardware;
@@ -243,6 +255,10 @@ int ubxProtocolMajor(const ubxVersion* version);
 slReturn ubxGetSatellites( int fdPort, int verbosity, ubxSatellites* satellites );
 slReturn ubxSaveConfig( int fdPort, int verbosity );
 slReturn ubxGetFix( int fdPort, int verbosity, ubxFix* fix );
+slReturn ubxGetHardware( int fdPort, int verbosity, ubxHardware* hw );
+const char* ubxAntennaStatusName( unsigned int status );
+const char* ubxAntennaPowerName( unsigned int power );
+const char* ubxJammingStateName( unsigned int state );
 slReturn ubxReset( int fdPort, int verbosity );
 slReturn ubxFactoryReset( int fdPort, int verbosity );
 int getConfigBool( const char *key, int notfound );
