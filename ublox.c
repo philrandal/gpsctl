@@ -39,6 +39,7 @@
 #define UBX_CFG_MSG  0x01
 #define UBX_MON      0x0A
 #define UBX_MON_VER  0x04
+#define UBX_MON_HW   0x09
 #define UBX_NAV      0x01
 #define UBX_NAV_PVT  0x07
 #define UBX_NAV_SAT  0x35
@@ -48,6 +49,7 @@
 #define NAV_PVT_MAX_MS      2000
 #define NAV_SAT_MAX_MS      2000
 #define TIM_TP_MAX_MS       1000
+#define MON_HW_MAX_MS       1000
 #define CFG_NAV5_MAX_MS     2000
 #define MON_VER_MAX_MS      2000
 #define MON_VER_SYNC_MAX_MS 1200
@@ -68,6 +70,7 @@ static ubxType ut_ACK_NAK = { UBX_ACK, UBX_ACK_NAK };
 static ubxType ut_CFG_PRT = { UBX_CFG, UBX_CFG_PRT };
 static ubxType ut_NAV_PVT = { UBX_NAV, UBX_NAV_PVT };
 static ubxType ut_TIM_TP = { UBX_TIM, UBX_TIM_TP };
+static ubxType ut_MON_HW = { UBX_MON, UBX_MON_HW };
 static ubxType ut_CFG_CFG = { UBX_CFG, UBX_CFG_CFG };
 static ubxType ut_CFG_MSG = { UBX_CFG, UBX_CFG_MSG };
 
@@ -1545,6 +1548,25 @@ extern slReturn ubxCheckTiming(int fdPort, int verbosity, ubxCheck* checks, int*
     if (onList[0] == 0) snprintf(nmOk, sizeof(nmOk), "matches the configuration (all off)");
     setMismatchCheck(&checks[n++], "NMEA output", &nm, nmOk);
 
+    // the receiver's hardware: the antenna supervisor and the interference monitor.  A short or open antenna, or jamming
+    // that the receiver reports as a warning or worse, is a failure; a receiver without an antenna supervisor reports
+    // "unknown", and one with the interference monitor off reports "unknown or monitoring off", neither a failure.
+    // Older firmware may not answer, and then the check is skipped...
+    ubxHardware hw = {0};
+    slReturn hwResp = ubxGetHardware(fdPort, verbosity, &hw);
+    if (isErrorReturn(hwResp)) {
+        setCheck(&checks[n++], "Hardware", CHECK_SKIP, "the GPS did not answer UBX-MON-HW");
+        if (verbosity >= 2)
+            printf("No hardware information (MON-HW) from the GPS: %s\n", getReturnMsg(hwResp));
+    }
+    else {
+        bool hwBad = (hw.antenna_status == 3) || (hw.antenna_status == 4) || (hw.jamming_state == 2) || (hw.jamming_state == 3);
+        setCheck(&checks[n++], "Hardware", hwBad ? CHECK_FAIL : CHECK_PASS, "antenna %s (power %s), jamming %s, noise %u, AGC %.1f%%",
+                 ubxAntennaStatusName(hw.antenna_status), ubxAntennaPowerName(hw.antenna_power), ubxJammingStateName(hw.jamming_state),
+                 hw.noise_per_ms, hw.agc_count * 100.0 / UBX_AGC_MAX);
+    }
+    freeReturn(hwResp);
+
     // now the live state...
     ubxFix fix = {0};
     slReturn gfResp = ubxGetFix(fdPort, verbosity, &fix);
@@ -1659,6 +1681,64 @@ extern slReturn ubxGetFix(int fdPort, int verbosity, ubxFix* fix) {
     else if (verbosity >= 2)
         printf("No time pulse information (TIM-TP) from the GPS: %s\n", getReturnMsg(tpResp));
     freeReturn(tpResp);
+
+    return makeOkReturn();
+}
+
+
+// The words for the receiver's hardware codes (anything the receiver sends that is not listed is "undefined")...
+extern const char* ubxAntennaStatusName(unsigned int status) {
+    switch (status) {
+        case 0: return "initializing";
+        case 1: return "unknown";
+        case 2: return "OK";
+        case 3: return "short circuit";
+        case 4: return "open circuit";
+        default: return "undefined";
+    }
+}
+
+extern const char* ubxAntennaPowerName(unsigned int power) {
+    switch (power) {
+        case 0: return "off";
+        case 1: return "on";
+        case 2: return "unknown";
+        default: return "undefined";
+    }
+}
+
+extern const char* ubxJammingStateName(unsigned int state) {
+    switch (state) {
+        case 0: return "unknown or monitoring off";
+        case 1: return "OK";
+        case 2: return "warning";
+        case 3: return "critical";
+        default: return "undefined";
+    }
+}
+
+
+// Fills the ubxHardware structure at the given pointer from the receiver's UBX-MON-HW message (60 bytes on a u-blox 8;
+// only the fields up to offset 46 are used).
+#define MON_HW_BODY_SIZE 60
+extern slReturn ubxGetHardware(int fdPort, int verbosity, ubxHardware* hw) {
+
+    ubxMsg hwMsg;
+    slReturn pollResp = pollUbx(fdPort, createUbxMsg(ut_MON_HW, create_slBuffer(0, LittleEndian)), MON_HW_MAX_MS, &hwMsg);
+    if (isErrorReturn(pollResp)) return pollResp;
+    freeReturn(pollResp);
+    slReturn sizeResp = validateBodySize(&hwMsg, MON_HW_BODY_SIZE, "MON-HW");
+    if (isErrorReturn(sizeResp)) return sizeResp;
+    freeReturn(sizeResp);
+
+    slBuffer *body = hwMsg.body;
+    hw->noise_per_ms       = get_uint16_slBuffer(body, 16);
+    hw->agc_count          = get_uint16_slBuffer(body, 18);
+    hw->antenna_status     = get_uint8_slBuffer(body, 20);
+    hw->antenna_power      = get_uint8_slBuffer(body, 21);
+    hw->jamming_state      = (get_uint8_slBuffer(body, 22) >> 2) & 3;
+    hw->jamming_indicator  = get_uint8_slBuffer(body, 45);
+    free(hwMsg.body);
 
     return makeOkReturn();
 }

@@ -1,3 +1,13 @@
+2026-12-02 - Phil Randal and Claude - Release 2.4.0
+    New query: -Q hardware prints the receiver's hardware status from UBX-MON-HW (class 0x0A, id 0x09): the antenna
+        supervisor's status (initializing, unknown, OK, short circuit, open circuit) and power, the interference (jamming)
+        state (unknown or monitoring off, OK, warning, critical) and its continuous-wave indicator, the noise level and the
+        automatic gain control as a count and a percentage.  English or JSON (-j).
+    New check in --check_timing: "Hardware", the eighth check.  It FAILs if the antenna is short or open, or the jamming
+        state is warning or critical; a receiver with no antenna supervisor, or with the interference monitor off, is not a
+        failure; a receiver that does not answer is SKIPped (with the reason at -vv).  The ublox-init boot check shows it too.
+        Run against a fake receiver only so far, not yet on the real M8.
+
 2026-12-02 - Phil Randal and Claude - Release 2.3.1
     The example gpsctl.conf and the README sample now use names for "sync method" (ubx), "Dynamic model" (Stationary),
         "Fix mode" (3D only) and "UTC standard" (USNO), the same settings as the numbers 3, 2, 2 and 3 they replace.

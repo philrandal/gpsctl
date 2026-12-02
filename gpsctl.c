@@ -34,7 +34,7 @@
  *
  * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-#define GPSCTL_VER "2.3.1"
+#define GPSCTL_VER "2.4.0"
 
 // TODO: make sure we free any allocated slBuffers!
 // TODO: add needed printfs for verbose mode...
@@ -63,7 +63,7 @@
 #include "ublox.h"
 #include "cJSON.h"
 
-typedef enum { fixQuery, versionQuery, configQuery, satelliteQuery } queryType;
+typedef enum { fixQuery, versionQuery, configQuery, satelliteQuery, hardwareQuery } queryType;
 typedef enum { syncNone, syncASCII, syncNMEA, syncUBX } syncType;
 typedef struct { char* name; syncType type; } syncTypeRec;
 
@@ -303,6 +303,48 @@ static slReturn doFixQuery(const clientData_slOptions* clientData) {
             printf(" Time pulse: next edge quantization error %+.3f ns, time base %s, UTC parameters %s\n",
                     fix.time_pulse_qerr_ps / 1000.0, fix.time_pulse_utc_base ? "UTC" : "GNSS",
                     fix.time_pulse_utc_available ? "available" : "not available");
+    }
+
+    return makeOkReturn();
+}
+
+
+// Outputs a hardware query (antenna, interference, noise and gain), in English or JSON.
+static slReturn doHardwareQuery(const clientData_slOptions* clientData) {
+
+    ubxHardware hw = {0};  // zeroes all elements...
+    slReturn result = ubxGetHardware(clientData->fdPort, clientData->verbosity, &hw);
+    if (isErrorReturn(result))
+        return makeErrorMsgReturn(ERR_CAUSE(result), "Problem obtaining hardware information from GPS");
+    freeReturn(result);
+
+    if (clientData->json) {
+        cJSON* root    = cJSON_CreateObject();
+        cJSON* antenna = cJSON_CreateObject();
+        cJSON* jamming = cJSON_CreateObject();
+        cJSON* agc     = cJSON_CreateObject();
+
+        cJSON_AddItemToObject(root, "antenna", antenna);
+        cJSON_AddStringToObject(antenna, "status", ubxAntennaStatusName(hw.antenna_status));
+        cJSON_AddStringToObject(antenna, "power", ubxAntennaPowerName(hw.antenna_power));
+        cJSON_AddItemToObject(root, "jamming", jamming);
+        cJSON_AddStringToObject(jamming, "state", ubxJammingStateName(hw.jamming_state));
+        cJSON_AddNumberToObject(jamming, "indicator", hw.jamming_indicator);
+        cJSON_AddNumberToObject(root, "noise_per_ms", hw.noise_per_ms);
+        cJSON_AddItemToObject(root, "agc", agc);
+        cJSON_AddNumberToObject(agc, "count", hw.agc_count);
+        cJSON_AddNumberToObject(agc, "max", UBX_AGC_MAX);
+
+        char *jsonStr = cJSON_PrintUnformatted(root);
+        printf("%s\n", jsonStr);
+        free(jsonStr);
+        cJSON_Delete(root);
+    }
+    else {
+        printf("    Antenna: %s, power %s\n", ubxAntennaStatusName(hw.antenna_status), ubxAntennaPowerName(hw.antenna_power));
+        printf("    Jamming: %s (continuous-wave indicator %u of 255)\n", ubxJammingStateName(hw.jamming_state), hw.jamming_indicator);
+        printf("      Noise: %u\n", hw.noise_per_ms);
+        printf("        AGC: %.1f%% (%u of %d)\n", hw.agc_count * 100.0 / UBX_AGC_MAX, hw.agc_count, UBX_AGC_MAX);
     }
 
     return makeOkReturn();
@@ -864,7 +906,8 @@ static queryDef queryDefs[] = {
         { "fix",        fixQuery       },
         { "version",    versionQuery   },
         { "satellites", satelliteQuery },
-        { "config",     configQuery    }
+        { "config",     configQuery    },
+        { "hardware",   hardwareQuery  }
 };
 
 
@@ -1307,6 +1350,7 @@ static slReturn  actionQuery(const optionDef_slOptions* defs, const psloConfig* 
         case versionQuery:   resp = doVersionQuery(cd); break;
         case configQuery:    resp = doConfigQuery(cd); break;
         case satelliteQuery: resp = doSatelliteQuery(cd); break;
+        case hardwareQuery:  resp = doHardwareQuery(cd); break;
 
         default: return makeErrorFmtMsgReturn(ERR_ROOT, "invalid query type: %d", cd->queryType);
     }
@@ -1922,6 +1966,7 @@ static char* exampleText =
     "    version     returns hardware and software version of the GPS\n"
     "    config      returns GPS configuration information\n"
     "    satellites  returns currently visible satellite information from the GPS\n"
+    "    hardware    returns antenna, interference (jamming), noise and gain information from the GPS\n"
     "\n"
     "  Yes or no values:\n"
     "    yes         indicated by an initial character of 'y', 'Y', 't', 'T', or '1', or by 'on'\n"
