@@ -1,3 +1,8 @@
+Unreleased - Phil Randal and Claude
+    The example gpsctl.conf and the README sample now use names for "sync method" (ubx), "Dynamic model" (Stationary),
+        "Fix mode" (3D only) and "UTC standard" (USNO), the same settings as the numbers 3, 2, 2 and 3 they replace.
+        The comment lines above each still list the numbers.  No code change.
+
 2026-12-01 - Phil Randal, DeepSeek and Claude - Release 2.3.0
     Improve build date timestamping using SOURCE_DATE_EPOCH so you can build multiple targets with same build info.
     Reset errno before strtol() and check for ERANGE afterwards
