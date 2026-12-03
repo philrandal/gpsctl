@@ -29,6 +29,7 @@
 #define UBX_CFG_PRT  0x00
 #define UBX_CFG_ANT  0x13
 #define UBX_CFG_NAV5 0x24
+#define UBX_CFG_NAVX5 0x23
 #define UBX_CFG_GNSS 0x3E
 #define UBX_CFG_TP5  0x31
 #define UBX_CFG_PMS  0x86
@@ -51,6 +52,7 @@
 #define TIM_TP_MAX_MS       1000
 #define MON_HW_MAX_MS       1000
 #define CFG_NAV5_MAX_MS     2000
+#define CFG_NAVX5_MAX_MS    2000
 #define MON_VER_MAX_MS      2000
 #define MON_VER_SYNC_MAX_MS 1200
 #define UBX_SYNC_BACKLOG_CHARS 1024  // allowance for queued output ahead of a reply, in characters at the line rate
@@ -1297,6 +1299,48 @@ static long long scaleRound(double value, double scale) {
 }
 
 
+// The minimum signal strength (C/No, dBHz) a satellite must have to be used, which is UBX-CFG-NAVX5 minCNO (a filter on
+// each satellite; the NAV5 "C/No threshold" is a different thing).  0, the default, leaves the receiver's own value alone
+// and sends no CFG-NAVX5 message at all.
+static int getConfigMinCno(void) {
+    return getConfigInt("navigation engine:minimum satellite c/no", 0, 0, 255);
+}
+
+// Polls CFG-NAVX5, which is 40 bytes with minCNO at offset 12 (we only ever read or set that one field).
+static slReturn pollNavx5(int fdPort, ubxMsg* navx5Msg) {
+    ubxType navx5Type = { UBX_CFG, UBX_CFG_NAVX5 };
+    slBuffer* body = create_slBuffer(0, LittleEndian);
+    ubxMsg msg = createUbxMsg(navx5Type, body);
+    slReturn resp = pollUbx(fdPort, msg, CFG_NAVX5_MAX_MS, navx5Msg);
+    if (isErrorReturn(resp))
+        return makeErrorMsgReturn(ERR_CAUSE(resp), "problem getting minimum satellite C/No (CFG-NAVX5) from GPS");
+    freeReturn(resp);
+    slReturn size = validateBodySize(navx5Msg, 40, "CFG-NAVX5");
+    if (isErrorReturn(size)) { free(navx5Msg->body); return size; }
+    freeReturn(size);
+    return makeOkReturn();
+}
+
+// Sets the receiver's minimum satellite C/No.  Only the minCNO field is applied (mask1 bit 3, mask2 none), so the rest
+// of CFG-NAVX5 is left as the receiver has it.
+static slReturn ubxConfigMinCno(int fdPort, int minCno) {
+    ubxMsg navx5Msg;
+    slReturn polled = pollNavx5(fdPort, &navx5Msg);
+    if (isErrorReturn(polled)) return polled;
+    freeReturn(polled);
+    slBuffer* b = navx5Msg.body;
+    put_uint16_slBuffer(b, 2, 0x0008);   // mask1: apply minCNO only...
+    put_uint32_slBuffer(b, 4, 0);        // mask2: nothing...
+    put_uint8_slBuffer(b, 12, (uint8_t) minCno);
+    ubxMsg newMsg = createUbxMsg(navx5Msg.type, b);
+    slReturn sent = sendUbxAckedMsg(fdPort, newMsg);
+    free(navx5Msg.body);
+    if (isErrorReturn(sent))
+        return makeErrorMsgReturn(ERR_CAUSE(sent), "problem sending minimum satellite C/No (CFG-NAVX5) to GPS");
+    freeReturn(sent);
+    return makeOkReturn();
+}
+
 extern slReturn ubxConfigNavEngine(int fdPort, int verbosity) {
     // get the navigation engine configuration...
     ubxType nav5Type = { UBX_CFG, UBX_CFG_NAV5 };
@@ -1339,6 +1383,10 @@ extern slReturn ubxConfigNavEngine(int fdPort, int verbosity) {
     }
     freeReturn(suamResp);
     free(nav5Msg.body);
+
+    // the minimum satellite C/No, only if the configuration asks for one...
+    int minCno = getConfigMinCno();
+    if (minCno > 0) return ubxConfigMinCno(fdPort, minCno);
 
     return makeOkReturn();
 }
@@ -1495,6 +1543,14 @@ extern slReturn ubxCheckTiming(int fdPort, int verbosity, ubxCheck* checks, int*
     int expUtc = getConfigUTCStandard("navigation engine:utc standard", USNO_UTC);
     if ((int) cfg.utcStandard != expUtc)
         addMismatch(&nav, "UTC standard is %s, the configuration says %s", getUTCTypeName(cfg.utcStandard), getUTCTypeName((utcType) expUtc));
+    // the minimum satellite C/No (CFG-NAVX5), only checked if the configuration asks for one...
+    int expMinCno = getConfigMinCno();
+    if (expMinCno > 0) {
+        if (cfg.minCnoDbHz < 0)
+            addMismatch(&nav, "minimum satellite C/No could not be read from the receiver, the configuration says %d dBHz", expMinCno);
+        else
+            CHECK_NUM(&nav, "minimum satellite C/No", " dBHz", cfg.minCnoDbHz, expMinCno);
+    }
     setMismatchCheck(&checks[n++], "Navigation engine", &nav, "matches the configuration");
 
     // the time pulse, against the settings ubxConfigTimePulse() would apply (flags 0x77: enabled, locked to GNSS,
@@ -2128,6 +2184,18 @@ extern slReturn ubxGetConfig(int fdPort, int verbosity, ubxConfig* config) {
     config->staticHoldMaxDistM  =            get_uint16_slBuffer(nav5Msg.body, 28);
     config->utcStandard         = (utcType)  get_uint8_slBuffer(nav5Msg.body, 30);
     free(nav5Msg.body);
+
+    // the minimum satellite C/No (CFG-NAVX5) is an extra: if the GPS does not give it, it is left out, not an error...
+    ubxMsg navx5Msg;
+    slReturn navx5Resp = pollNavx5(fdPort, &navx5Msg);
+    if (isErrorReturn(navx5Resp)) {
+        config->minCnoDbHz = -1;
+    }
+    else {
+        config->minCnoDbHz = get_uint8_slBuffer(navx5Msg.body, 12);
+        free(navx5Msg.body);
+    }
+    freeReturn(navx5Resp);
 
     // get the time pulse configuration...
     ubxType tp5Type = { UBX_CFG, UBX_CFG_TP5 };

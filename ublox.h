@@ -164,6 +164,7 @@ typedef struct {
     uint8_t        dgnssTimeoutS;           // DGNSS timeout
     uint8_t        cnoThreshNumSVs;         // number of satellites required to have C/NO above cnoThresh for a fix to be attempted
     uint8_t        cnoThreshDbHz;           // C/NO threshold for deciding whether to attempt a fix
+    int            minCnoDbHz;              // minimum satellite C/No (CFG-NAVX5 minCNO), or -1 if the GPS did not give it
     uint16_t       staticHoldMaxDistM;      // static hold distance threshold (before quitting static hold)
     utcType        utcStandard;             // UTC standard used
     int16_t        antCableDelayNs;         // antenna cable delay in nanoseconds

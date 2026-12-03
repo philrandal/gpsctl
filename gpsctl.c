@@ -614,6 +614,7 @@ static slReturn doConfigQuery(const clientData_slOptions* clientData) {
         cJSON_AddNumberToObject(nav, "dgnss_timeout_secs", config.dgnssTimeoutS);
         cJSON_AddNumberToObject(nav, "threshold_satellites_above_cno", config.cnoThreshNumSVs);
         cJSON_AddNumberToObject(nav, "cno_threshold_dbhz", config.cnoThreshDbHz);
+        if (config.minCnoDbHz >= 0) cJSON_AddNumberToObject(nav, "min_satellite_cno_dbhz", config.minCnoDbHz);
         cJSON_AddNumberToObject(nav, "static_hold_max_distance_meters", config.staticHoldMaxDistM);
         cJSON_AddStringToObject(nav, "utc_standard", getUTCTypeName(config.utcStandard));
 
@@ -692,6 +693,10 @@ static slReturn doConfigQuery(const clientData_slOptions* clientData) {
         printf("    Dynamic GNSS timeout:         %d seconds\n",              config.dgnssTimeoutS);
         printf("    Threshold above C/No:         %d satellites\n",           config.cnoThreshNumSVs);
         printf("    C/No threshold:               %d dBHz\n",                 config.cnoThreshDbHz);
+        if (config.minCnoDbHz >= 0)
+            printf("    Minimum satellite C/No:       %d dBHz\n",                config.minCnoDbHz);
+        else
+            printf("    Minimum satellite C/No:       not available from the GPS\n");
         printf("    Static hold max distance:     %d meters\n",               config.staticHoldMaxDistM);
         printf("    UTC standard:                 %s\n", getUTCTypeName(config.utcStandard));
 
