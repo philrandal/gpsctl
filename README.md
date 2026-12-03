@@ -222,8 +222,8 @@ one line per check.  For example:
     Timing check: 8 passed, 0 failed, 0 skipped
 
 * The first three compare the receiver with the settings in `gpsctl.conf`, the ones `--configure_for_timing` would
-  apply: the navigation engine (dynamic model, fix mode, elevation, DoP and accuracy masks, C/No thresholds, UTC
-  standard), the time pulse (delays, periods and lengths, and its fixed settings: enabled, locked to GNSS, aligned to the
+  apply: the navigation engine (dynamic model, fix mode, elevation, DoP and accuracy masks, C/No thresholds, the minimum satellite C/No if one
+  is set, UTC standard), the time pulse (delays, periods and lengths, and its fixed settings: enabled, locked to GNSS, aligned to the
   top of the second, rising edge, UTC time grid), and which NMEA sentences are on.  A difference is described
   (`dynamic model is Portable, the configuration says Stationary`); after the first three, the rest are only counted.
   The fixed altitude is not compared (it only matters for 2D fixes), and neither are the satellite systems.
@@ -363,6 +363,10 @@ To view the current u-blox config
     Dynamic GNSS timeout =         60 ; seconds
     Threshold above C/No =         8 ; satellites
     C/No threshold =               20 ; dBHz
+    # Minimum satellite C/No: a satellite weaker than this is not used (UBX-CFG-NAVX5 minCNO).  This is not the same as
+    # "C/No threshold" above, which works on the whole solution.  0 leaves the receiver's own value alone (about 6 dBHz).
+    # 25 drops weak, low satellites that add little; lower it (20, or 0) if the antenna has a poor view of the sky.
+    Minimum satellite C/No =       25 ; dBHz
     Static hold max distance =     0 ; meters
     # UTC standard: Auto = 0, USNO = 3, GLONASS = 6, BeiDou = 7 (write the number or the name, in any case)
     # u-blox documents only those four for the u-blox 8 (protocol 15 to 23; BeiDou needs protocol 16 or later).  The

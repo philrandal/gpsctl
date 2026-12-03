@@ -1,4 +1,12 @@
-2026-12-02 - Phil Randal and Claude - Release 2.4.0
+2026-12-03 - Phil Randal and Claude - Release 2.4.0
+    New setting "Minimum satellite C/No" in the [Navigation Engine] section (UBX-CFG-NAVX5 minCNO): a satellite weaker
+        than this many dBHz is not used.  It is not the "C/No threshold" (UBX-CFG-NAV5), which works on the whole
+        solution.  The default is 0, which leaves the receiver's own value alone and sends no CFG-NAVX5 message;
+        --configure_for_timing sends one only if a value above 0 is set, and then changes nothing in CFG-NAVX5 but
+        minCNO.  -Q config shows the receiver's value ("Minimum satellite C/No", JSON "min_satellite_cno_dbhz"; "not
+        available from the GPS" or left out if the GPS does not give it).  --check_timing compares it (in the
+        "Navigation engine" check) only when the setting is above 0.  The example gpsctl.conf and the README sample
+        set 25; the variant files gpsctl.conf.default, .loose and .ublox do not set it.
     New query: -Q hardware prints the receiver's hardware status from UBX-MON-HW (class 0x0A, id 0x09): the antenna
         supervisor's status (initializing, unknown, OK, short circuit, open circuit) and power, the interference (jamming)
         state (unknown or monitoring off, OK, warning, critical) and its continuous-wave indicator, the noise level and the
