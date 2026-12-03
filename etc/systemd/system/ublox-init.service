@@ -11,6 +11,7 @@ Type=oneshot
 Environment="PARAMS=-v -a -B 115200 --configure_for_timing"
 Environment="CHECK_PARAMS=-a -B 115200 --check_timing"
 EnvironmentFile=-/etc/default/gpsctl
+ExecStart=-/usr/local/bin/gpsctl -V
 ExecStart=/bin/bash -c 'for i in 1 2 3; do /usr/local/bin/gpsctl ${PARAMS} && exit 0; [ $i -lt 3 ] && sleep 15; done; exit 1'
 # Then check that the receiver matches gpsctl.conf and has a valid, accurate time, and say so in the journal
 # ("journalctl -u ublox-init").  The check only reports: the leading "-" ignores a failed check, and timeout stops a
