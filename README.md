@@ -107,6 +107,9 @@ with Raspberry Pi OS (NetworkManager); other setups may need adjusting.
 | `etc/systemd/system/gpsd.service.d/override.conf` | `/etc/systemd/system/gpsd.service.d/` | starts gpsd after chrony |
 | `etc/systemd/system/ntp-hw-tune.service` | `/etc/systemd/system/` | sets the CPU governor to `performance` and turns EEE off on `eth0` (ignored where EEE is unsupported, e.g. the Pi 3B) |
 | `etc/chrony/chrony.conf` | `/etc/chrony/chrony.conf` | chrony configuration for the GPS and PPS sources |
+| `etc/gpsctl.conf` | `/etc/gpsctl.conf` | the receiver settings gpsctl applies at boot and checks against (the variants `gpsctl.conf.default`, `.loose` and `.ublox` are alternatives) |
+| `etc/default/gpsctl` | `/etc/default/gpsctl` | the options `ublox-init.service` passes to gpsctl (`PARAMS`) and to the boot check (`CHECK_PARAMS`) |
+| `etc/default/gpsd` | `/etc/default/gpsd` | gpsd's devices (`/dev/ttyAMA0` and `/dev/pps0`) and options |
 
 Boot order is `ublox-init`, then `chrony`, then `gpsd`.  gpsd must start after chrony because it connects to the SOCK
 refclock sockets that chrony creates.  `After=network-online.target` only waits if a wait-online service is
@@ -117,12 +120,14 @@ To install:
     sudo cp etc/systemd/system/*.service /etc/systemd/system/
     sudo cp -r etc/systemd/system/*.service.d /etc/systemd/system/
     sudo cp etc/chrony/chrony.conf /etc/chrony/chrony.conf
+    sudo cp etc/gpsctl.conf /etc/gpsctl.conf
+    sudo cp etc/default/gpsctl etc/default/gpsd /etc/default/
     sudo systemctl daemon-reload
     sudo systemctl enable ublox-init ntp-hw-tune
     sudo reboot
 
-`ntp-hw-tune` needs `ethtool` installed.  `gpsd` itself is configured in `/etc/default/gpsd`; the author runs it with
-`--nowait --badtime --readonly --speed 115200 /dev/ttyAMA0 /dev/pps0`.
+`ntp-hw-tune` needs `ethtool` installed.  `etc/default/gpsd` runs gpsd with
+`--nowait --badtime --readonly --speed 115200 /dev/ttyAMA0 /dev/pps0`; it replaces the file the gpsd package installs.
 
 ### How `chrony.conf` is arranged
 * Two gpsd refclocks: the NMEA time over `/var/run/chrony.clk.ttyAMA0.sock` (`refid GPS`, `noselect`) only gives the
