@@ -112,7 +112,7 @@ with Raspberry Pi OS (NetworkManager); other setups may need adjusting.
 | `etc/default/gpsd` | `/etc/default/gpsd` | gpsd's devices (`/dev/ttyAMA0` and `/dev/pps0`) and options |
 
 Boot order is `ublox-init`, then `chrony`, then `gpsd`.  gpsd must start after chrony because it connects to the SOCK
-refclock sockets that chrony creates.  `After=network-online.target` only waits if a wait-online service is
+refclock socket that chrony creates.  `After=network-online.target` only waits if a wait-online service is
 enabled (`NetworkManager-wait-online` on Raspberry Pi OS, or `systemd-networkd-wait-online`).
 
 To install:
