@@ -130,8 +130,9 @@ To install:
 `--nowait --badtime --readonly --speed 115200 /dev/ttyAMA0 /dev/pps0`; it replaces the file the gpsd package installs.
 
 ### How `chrony.conf` is arranged
-* Two gpsd refclocks: the NMEA time over `/var/run/chrony.clk.ttyAMA0.sock` (`refid GPS`, `noselect`) only gives the
-  second; the PPS edge over `/var/run/chrony.pps0.sock` (`refid PPS`, `lock GPS`, `prefer`) gives the precision.
+* Two refclocks: the NMEA time that gpsd passes over `/var/run/chrony.clk.ttyAMA0.sock` (`refid GPS`, `noselect`) only
+  gives the second; the PPS edge, which chrony reads itself from `/dev/pps0` (`refid PPS`, `lock GPS`, `prefer`), gives
+  the precision.
 * Network servers stay in the configuration as a cross-check.  `trust` is deliberately not set on the PPS source:
   with it, chrony excludes the network servers (they show as `^?`) instead of just not combining them (`^-`).
 * `local stratum 10` keeps the server answering if neither GPS nor network is available.

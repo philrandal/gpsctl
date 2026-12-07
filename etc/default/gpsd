@@ -5,5 +5,8 @@ DEVICES="/dev/ttyAMA0 /dev/pps0"
 # Other options you want to pass to gpsd
 GPSD_OPTIONS="--nowait --badtime --readonly --speed 115200"
 
+# Not used here, but the gpsd unit references $OPTIONS, so set it empty to avoid a systemd warning in the journal
+OPTIONS=""
+
 # Automatically hot add/remove USB GPS devices via gpsdctl
 USBAUTO="false"
