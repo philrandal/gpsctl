@@ -782,15 +782,17 @@ static slReturn parsePhase( int argc, const psloConfig *config, state_slOptions 
 #define LAST_OPT_REC (state.optionRecords[state.numOptionRecords - 1])
 #define DEBUG (state.debug)
 #define EH( result, class )                                                                     \
-    if ( isErrorReturn( result )) {                                                             \
-        free( state.optDefs );                                                          \
-        free( args->argv );                                                                     \
-        free( args );                                                                           \
-        return errorMessageHelper( ERR_CAUSE( result ), DEBUG, class, "fatal error" );          \
-    } else {                                                                                    \
-        if( isWarningReturn( result )) warningMessageHelper( result, class );                   \
-        freeReturn( result );                                                                   \
-    }
+    do {                                                                                        \
+        slReturn eh_result_ = (result);                                                         \
+        if ( isErrorReturn( eh_result_ )) {                                                     \
+            free( state.optDefs );                                                              \
+            free( args->argv );                                                                 \
+            free( args );                                                                       \
+            return errorMessageHelper( ERR_CAUSE( eh_result_ ), DEBUG, class, "fatal error" );  \
+        }                                                                                       \
+        if( isWarningReturn( eh_result_ )) warningMessageHelper( eh_result_, class );           \
+        freeReturn( eh_result_ );                                                               \
+    } while( 0 )
 
 extern slReturn process_slOptions( int argc, const char *const argv[], const psloConfig *config ) {
 
@@ -840,7 +842,7 @@ extern slReturn process_slOptions( int argc, const char *const argv[], const psl
         if( (rec->def->action == helpAction) || (rec->def->action == versionAction) || (rec->def->action == usageAction) ) {
             informational = true;
             slReturn result = rec->def->action( state.optDefs, config );
-            EH( result, "action" )
+            EH( result, "action" );
         }
     }
     if( informational ) {
@@ -857,14 +859,14 @@ extern slReturn process_slOptions( int argc, const char *const argv[], const psl
         if( rec->def->parse ) {
             slReturn result = rec->def->parse( rec->def->parsePtr, rec->def->parseInt, rec->def, rec->arg,
                                                config->clientData );
-            EH( result, "parsing" )
+            EH( result, "parsing" );
         }
     }
 
     if( DEBUG) printf( "Starting individual option constraint phase\n" );
     if( config->beforeConstraint ) {
         slReturn cr = config->beforeConstraint( state.optDefs, config, &state );
-        EH( cr, "constraint" )
+        EH( cr, "constraint" );
     }
     optRecIteratorInit( &itState, state.optDefs );
     while((rec = optRecIterator( &itState, &state )) != NULL) {
@@ -872,18 +874,18 @@ extern slReturn process_slOptions( int argc, const char *const argv[], const psl
         // if we have a constraint-checking function, call it...
         if( rec->def->cnstr ) {
             slReturn result = rec->def->cnstr( state.optDefs, config, &state );
-            EH( result, "constraint" )
+            EH( result, "constraint" );
         }
     }
     if( config->afterConstraint ) {
         slReturn cr = config->afterConstraint( state.optDefs, config, &state );
-        EH( cr, "constraint" )
+        EH( cr, "constraint" );
     }
 
     if( DEBUG) printf( "Starting individual option action phase\n" );
     if( config->beforeAction ) {
         slReturn ar = config->beforeAction( state.optDefs, config );
-        EH( ar, "action" )
+        EH( ar, "action" );
     }
     optRecIteratorInit( &itState, state.optDefs );
     while((rec = optRecIterator( &itState, &state )) != NULL) {
@@ -909,12 +911,12 @@ extern slReturn process_slOptions( int argc, const char *const argv[], const psl
                 }
                 else freeReturn( rr );
             }
-            EH( result, "action" )
+            EH( result, "action" );
         }
     }
     if( config->afterAction ) {
         slReturn ar = config->afterAction( state.optDefs, config );
-        EH( ar, "action" )
+        EH( ar, "action" );
     }
 
     free( state.optDefs );
