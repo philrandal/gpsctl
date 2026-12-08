@@ -2100,8 +2100,8 @@ static slReturn validateBodySize(ubxMsg* msg, size_t minSize, const char* name) 
 }
 
 
-// Fills the ubxConfig structure at the given pointer with information about the GPS's configuration.
-extern slReturn ubxGetConfig(int fdPort, int verbosity, ubxConfig* config) {
+// Does the work of ubxGetConfig().  It can fail after it has allocated config->gnss, which is why ubxGetConfig() wraps it.
+static slReturn getConfigFromGps(int fdPort, int verbosity, ubxConfig* config) {
 
     // get the antenna configuration...
     ubxType antType = { UBX_CFG, UBX_CFG_ANT };
@@ -2323,6 +2323,22 @@ extern slReturn ubxGetConfig(int fdPort, int verbosity, ubxConfig* config) {
     freeReturn(cn);
 
     return makeOkReturn();
+}
+
+
+// Fills the ubxConfig structure at the given pointer with information about the GPS's configuration.  The structure
+// should be zeroed first.  On success, config->gnss (config->gnssRecs entries) is allocated and the caller must free()
+// it.  On failure, anything allocated so far has been freed, config->gnss is NULL and config->gnssRecs is 0, so a caller
+// that frees it anyway is harmless.
+extern slReturn ubxGetConfig(int fdPort, int verbosity, ubxConfig* config) {
+
+    slReturn result = getConfigFromGps(fdPort, verbosity, config);
+    if (isErrorReturn(result)) {
+        free(config->gnss);
+        config->gnss = NULL;
+        config->gnssRecs = 0;
+    }
+    return result;
 }
 
 

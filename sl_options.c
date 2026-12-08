@@ -399,7 +399,12 @@ static void accum_append( char **existing, char *append ) {
         return;
     }
     size_t existingLen = strlen( *existing );
-    char *result = safeMalloc( 1 + existingLen + strlen( append ));
+    size_t appendLen = strlen( append );
+    if( (existingLen >= SIZE_MAX) || (appendLen >= SIZE_MAX - existingLen) ) {  // the sum and terminator must not wrap round...
+        fprintf( stderr, "ERROR: strings too long to concatenate\n" );
+        exit( 1 );
+    }
+    char *result = safeMalloc( 1 + existingLen + appendLen );
     strcpy( result, *existing );
     strcpy( result + existingLen, append );
     free( *existing );

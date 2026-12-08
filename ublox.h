@@ -275,6 +275,7 @@ slReturn ubxConfigTimePulse( int fdPort, int verbosity );
 slReturn ubxConfigNavEngine( int fdPort, int verbosity );
 slReturn ubxConfigForTiming( int fdPort, int verbosity );
 slReturn ubxCheckTiming( int fdPort, int verbosity, ubxCheck* checks, int* numChecks );
+// config should be zeroed first.  On success the caller must free(config->gnss); on failure it has already been freed.
 slReturn ubxGetConfig( int fdPort, int verbosity, ubxConfig* config );
 slReturn ubxGetUartBaudRate( int fdPort, unsigned int* baudRate );
 slReturn ubxChangeBaudRate( int fdPort, unsigned int newBaudRate, int verbosity );
