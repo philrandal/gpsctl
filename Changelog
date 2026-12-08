@@ -1,3 +1,30 @@
+2026-12-08 - Phil Randal and Claude - Release 2.4.1
+    The example chrony setup in etc/ now reads the PPS edge directly: etc/chrony/chrony.conf has "refclock PPS /dev/pps0
+        refid PPS lock GPS poll 2 filter 4 minsamples 8 maxsamples 24 precision 1e-7 prefer", so chrony takes the pulse from
+        the kernel PPS API instead of through gpsd's socket.  The NMEA time that gpsd passes on stays as a "noselect"
+        source that only says which second each pulse belongs to ("lock GPS").  Measured on the author's Raspberry Pi 5:
+        RMS offset between about 30 and 300 ns, skew under 0.01 ppm, PPS standard deviation about 130 ns.  The stale
+        comments in the file were replaced.
+    New etc/default/gpsd: gpsd's devices (/dev/ttyAMA0 and /dev/pps0) and options (--nowait --badtime --readonly --speed
+        115200); OPTIONS="" silences the "unset environment variable" warning from the gpsd unit.
+    etc/systemd/system/gpsd.service.d/override.conf adds PartOf=chrony.service, so restarting chrony restarts gpsd and it
+        reconnects to chrony's new socket.  etc/systemd/system/ublox-init.service logs gpsctl's version at start
+        (ExecStart=-/usr/local/bin/gpsctl -V).
+    New optional etc/chrony/chrony.tempcomp, a temperature compensation table for chrony's tempcomp directive.  It is
+        hardware dependent and was measured on one Raspberry Pi 5 only, so the tempcomp line in chrony.conf stays
+        commented out.
+    README: the install steps and the file table cover /etc/gpsctl.conf, /etc/default/gpsctl, /etc/default/gpsd and the
+        tempcomp table; the boot order, PartOf and the arrangement of chrony.conf are described; the author's kernel
+        command line options "nohz=off cpuidle.off=1" are documented (Pi 5 only, benefit not measured separately);
+        the Raspberry Pi 5 is named as the board the etc/ files have been run on.
+    Hardening, with no change for valid input (nothing the program reads or passes could trigger any of these): the
+        slBuffer accessors' bounds checks and create_slBuffer()'s size can no longer wrap round; concat() and
+        accum_append() check their summed lengths; ubxGetConfig() frees config->gnss itself on any error and says who owns
+        it; printReturn() walks the error chain with a loop, not recursion (a 200,000-deep chain overflowed the stack
+        before); the EH macro is a single statement; sl_options.h notes that the option parser is not thread-safe.  The
+        UBX receive path was fuzzed with AddressSanitizer and UBSan (about 12,000 streams of bad checksums, oversized
+        lengths, repeated sync bytes and truncations) with no findings.
+
 2026-12-03 - Phil Randal and Claude - Release 2.4.0
     New setting "Minimum satellite C/No" in the [Navigation Engine] section (UBX-CFG-NAVX5 minCNO): a satellite weaker
         than this many dBHz is not used.  It is not the "C/No threshold" (UBX-CFG-NAV5), which works on the whole
