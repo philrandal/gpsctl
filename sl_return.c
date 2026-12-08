@@ -178,32 +178,50 @@ extern void* getReturnInfo( slReturn value ) {
 }
 
 
-// Print the message in the given slReturn, following the chain of errors if there is one.
+// Print the message in the given slReturn, following the chain of errors if there is one.  The root cause is printed
+// first, then each error that it caused.  The chain is walked with a loop, not recursion, so its depth can't exhaust
+// the stack.
 extern void printReturn( slReturn value, bool includeCaused, bool includeDebug ) {
 
     // if we have a simple Ok, just leave...
     if( value == NULL ) return;
 
-    // a little analysis...
-    const char* msg = getReturnMsg( value );
-    bool longRec = (((shortRecord*) value)->def & SLRETURN_FIELD_MASK) == SLRETURN_LONG_FORM;
-    errInfo err = NOERR;  // only long-form records have an error block; short-form records are smaller
-    if( longRec ) err = ((longRecord*) value)->error;
-    slReturn next = err.cause;
-    bool root = (next == NULL);
+    // collect the chain, outermost first, ending with the root cause...
+    size_t count = 0, capacity = 8;
+    slReturn *chain = safeMalloc( capacity * sizeof( slReturn ) );
+    for( slReturn cur = value; cur != NULL; ) {
+        if( count == capacity ) {
+            capacity *= 2;
+            slReturn *bigger = realloc( chain, capacity * sizeof( slReturn ) );
+            if( bigger == NULL ) {
+                fprintf( stderr, "ERROR: realloc() failed\n" );
+                exit( 1 );
+            }
+            chain = bigger;
+        }
+        chain[count++] = cur;
+        bool longRec = (((shortRecord*) cur)->def & SLRETURN_FIELD_MASK) == SLRETURN_LONG_FORM;
+        cur = longRec ? ((longRecord*) cur)->error.cause : NULL;  // only long-form records have an error block
+    }
 
-    // if we're not at the root cause, recurse until we get there...
-    if( !root ) printReturn( next, includeCaused, includeDebug );
+    // now print from the root cause back out to the outermost error...
+    for( size_t k = count; k > 0; k-- ) {
+        slReturn cur = chain[k - 1];
+        bool root = (k == count);
 
-    // if we're not supposed to be printing this line, skedaddle...
-    if( !root && !includeCaused ) return;
+        // if we're not supposed to be printing this line, skip it...
+        if( !root && !includeCaused ) continue;
 
-    // finally, it's time to print our actual message...
-    char* prefix = root ? (isErrorReturn( value ) ? "Error: " : "") : "   Caused: ";
-    if( includeDebug && isErrorReturn( value ) )
-        printf( "%s%s  (%s:%s:%u)\n", prefix, msg, err.fileName, err.functionName, (unsigned) err.lineNumber );
-    else
-        printf( "%s%s\n", prefix, msg );
+        const char* msg = getReturnMsg( cur );
+        bool longRec = (((shortRecord*) cur)->def & SLRETURN_FIELD_MASK) == SLRETURN_LONG_FORM;
+        errInfo err = longRec ? ((longRecord*) cur)->error : NOERR;
+        char* prefix = root ? (isErrorReturn( cur ) ? "Error: " : "") : "   Caused: ";
+        if( includeDebug && isErrorReturn( cur ) )
+            printf( "%s%s  (%s:%s:%u)\n", prefix, msg, err.fileName, err.functionName, (unsigned) err.lineNumber );
+        else
+            printf( "%s%s\n", prefix, msg );
+    }
+    free( chain );
 }
 
 

@@ -9,6 +9,9 @@
 #include "sl_return.h"
 #include "sl_buffer.h"
 
+// Thread safety: the option parser is not thread-safe.  It keeps a little shared state (for instance the string behind
+// tempName_slOptions() in sl_options.c), so call it once, from a single thread, as gpsctl does at start-up.
+
 typedef enum { argRequired, argOptional,    argNone          } argMode_slOptions;
 
 typedef struct clientData_slOptions clientData_slOptions;  // a client-defined structure that typically contains the results of options parsing
