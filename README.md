@@ -1,4 +1,4 @@
-<h1 align="center"><b>gpsctl 2.4.0</b></h1>
+<h1 align="center"><b>gpsctl 2.4.1</b></h1>
 
 ## What is gpsctl?
 *gpsctl* is a utility program written for Raspberry Pi computers using a U-Blox GPS board.  The
@@ -64,7 +64,7 @@ The only dependencies *gpsctl* has (other than the standard C library) is on the
 
 ## Is there a Rust version?
 Yes: [gpsctl-rs](https://github.com/philrandal/gpsctl-rs) is a Rust port with the same options, configuration
-file, output and exit status as this program (it follows release 2.4.0).  It uses only the Rust standard library,
+file, output and exit status as this program (it follows release 2.4.1).  It uses only the Rust standard library,
 and comes with a `build.sh` that builds a 64-bit Raspberry Pi (aarch64) binary.  This C version remains the reference.
 
 ## Why is *gpsctl*'s code so awful?
@@ -417,7 +417,7 @@ fixes only.  Earlier releases (up to 2.00) used two-part numbers; 2.00 correspon
 
 `gpsctl -V` (or `--version`) also says when and for what the program was built, which helps when reporting a problem:
 
-    gpsctl version 2.4.0
+    gpsctl version 2.4.1
     built 2026-11-30 12:41:07 UTC
     architecture aarch64, 64-bit, little-endian
     compiler gcc 12.2.0
