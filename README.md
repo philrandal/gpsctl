@@ -104,15 +104,17 @@ with Raspberry Pi OS (NetworkManager); other setups may need adjusting.
 |---|---|---|
 | `etc/systemd/system/ublox-init.service` | `/etc/systemd/system/` | runs gpsctl at boot, before chrony and gpsd, with options from `/etc/default/gpsctl`, then checks the timing setup and logs the result (`journalctl -u ublox-init`) |
 | `etc/systemd/system/chrony.service.d/wait-for-network.conf` | `/etc/systemd/system/chrony.service.d/` | starts chrony after `network-online.target` |
-| `etc/systemd/system/gpsd.service.d/override.conf` | `/etc/systemd/system/gpsd.service.d/` | starts gpsd after chrony |
+| `etc/systemd/system/gpsd.service.d/override.conf` | `/etc/systemd/system/gpsd.service.d/` | starts gpsd after chrony, and restarts it whenever chrony restarts |
 | `etc/systemd/system/ntp-hw-tune.service` | `/etc/systemd/system/` | sets the CPU governor to `performance` and turns EEE off on `eth0` (ignored where EEE is unsupported, e.g. the Pi 3B) |
 | `etc/chrony/chrony.conf` | `/etc/chrony/chrony.conf` | chrony configuration for the GPS and PPS sources |
+| `etc/chrony/chrony.tempcomp` | `/etc/chrony/chrony.tempcomp` | optional temperature-compensation table for the `tempcomp` line in `chrony.conf` (hardware dependent, see below) |
 | `etc/gpsctl.conf` | `/etc/gpsctl.conf` | the receiver settings gpsctl applies at boot and checks against (the variants `gpsctl.conf.default`, `.loose` and `.ublox` are alternatives) |
 | `etc/default/gpsctl` | `/etc/default/gpsctl` | the options `ublox-init.service` passes to gpsctl (`PARAMS`) and to the boot check (`CHECK_PARAMS`) |
 | `etc/default/gpsd` | `/etc/default/gpsd` | gpsd's devices (`/dev/ttyAMA0` and `/dev/pps0`) and options |
 
 Boot order is `ublox-init`, then `chrony`, then `gpsd`.  gpsd must start after chrony because it connects to the SOCK
-refclock socket that chrony creates.  `After=network-online.target` only waits if a wait-online service is
+refclock socket that chrony creates, and `PartOf=chrony.service` makes systemd restart gpsd whenever chrony is restarted
+so that it reconnects to the new socket.  `After=network-online.target` only waits if a wait-online service is
 enabled (`NetworkManager-wait-online` on Raspberry Pi OS, or `systemd-networkd-wait-online`).
 
 To install:
@@ -133,6 +135,8 @@ To install:
 * Two refclocks: the NMEA time that gpsd passes over `/var/run/chrony.clk.ttyAMA0.sock` (`refid GPS`, `noselect`) only
   gives the second; the PPS edge, which chrony reads itself from `/dev/pps0` (`refid PPS`, `lock GPS`, `prefer`), gives
   the precision.
+* The PPS source uses `filter 4 minsamples 8 maxsamples 24`: at `poll 2` the four pulses of each poll are median
+  filtered, chrony waits for eight measurements before its first update, and the regression window is capped at 24.
 * Network servers stay in the configuration as a cross-check.  `trust` is deliberately not set on the PPS source:
   with it, chrony excludes the network servers (they show as `^?`) instead of just not combining them (`^-`).
 * `local stratum 10` keeps the server answering if neither GPS nor network is available.
@@ -140,6 +144,14 @@ To install:
   because chrony rejected that zone on Raspberry Pi OS ("failed leap second check").  The list comes with the
   `tzdata` package, so normal upgrades keep it current.
 * `hwtimestamp`, `lock_all` and `sched_priority 10` reduce timing jitter on a lightly loaded machine.
+
+**Temperature compensation is optional and hardware dependent.**  `etc/chrony/chrony.tempcomp` maps the SoC temperature
+(millidegrees, from `/sys/class/thermal/thermal_zone0/temp`) to the oscillator's frequency in ppm.  It was measured on
+one Raspberry Pi 5 only and was not tested on any other board; another board's oscillator, and even another unit of
+the same model, will behave differently, so the `tempcomp` line in `chrony.conf` is commented out.  To try it, copy the
+table to `/etc/chrony/`, uncomment the line, add `tempcomp` to the `log` line and restart chrony.  Check the sign and
+effect by watching the PPS `Frequency` column in `chronyc sourcestats`: with a good table it stays near zero as the
+board warms and cools.  For another board, record the frequency at several temperatures and write your own table.
 
 A healthy `chronyc sources` shows the PPS source selected (`#*`) with an offset of a few hundred nanoseconds or
 less, and the network servers as `^-`.
