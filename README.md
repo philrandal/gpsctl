@@ -97,7 +97,7 @@ You can also blame Claude and DeepSeek for making things better or worse, if you
 
 ## A stratum 1 server with chrony and gpsd
 `etc/` holds a working set of files for a Raspberry Pi stratum 1 NTP server: a u-blox M8 on `/dev/ttyAMA0` with its
-PPS signal on `/dev/pps0`, gpsd reading both, and chrony as the time daemon.  They have been run on a Raspberry Pi 3B
+PPS signal on `/dev/pps0`, gpsd reading both, and chrony as the time daemon.  They have been run on a Raspberry Pi 5
 with Raspberry Pi OS (NetworkManager); other setups may need adjusting.
 
 | file | install to | what it does |
@@ -105,7 +105,7 @@ with Raspberry Pi OS (NetworkManager); other setups may need adjusting.
 | `etc/systemd/system/ublox-init.service` | `/etc/systemd/system/` | runs gpsctl at boot, before chrony and gpsd, with options from `/etc/default/gpsctl`, then checks the timing setup and logs the result (`journalctl -u ublox-init`) |
 | `etc/systemd/system/chrony.service.d/wait-for-network.conf` | `/etc/systemd/system/chrony.service.d/` | starts chrony after `network-online.target` |
 | `etc/systemd/system/gpsd.service.d/override.conf` | `/etc/systemd/system/gpsd.service.d/` | starts gpsd after chrony, and restarts it whenever chrony restarts |
-| `etc/systemd/system/ntp-hw-tune.service` | `/etc/systemd/system/` | sets the CPU governor to `performance` and turns EEE off on `eth0` (ignored where EEE is unsupported, e.g. the Pi 3B) |
+| `etc/systemd/system/ntp-hw-tune.service` | `/etc/systemd/system/` | sets the CPU governor to `performance` and turns EEE off on `eth0` (ignored where EEE is unsupported, as on the Pi 5) |
 | `etc/chrony/chrony.conf` | `/etc/chrony/chrony.conf` | chrony configuration for the GPS and PPS sources |
 | `etc/chrony/chrony.tempcomp` | `/etc/chrony/chrony.tempcomp` | optional temperature-compensation table for the `tempcomp` line in `chrony.conf` (hardware dependent, see below) |
 | `etc/gpsctl.conf` | `/etc/gpsctl.conf` | the receiver settings gpsctl applies at boot and checks against (the variants `gpsctl.conf.default`, `.loose` and `.ublox` are alternatives) |
@@ -152,6 +152,13 @@ the same model, will behave differently, so the `tempcomp` line in `chrony.conf`
 table to `/etc/chrony/`, uncomment the line, add `tempcomp` to the `log` line and restart chrony.  Check the sign and
 effect by watching the PPS `Frequency` column in `chronyc sourcestats`: with a good table it stays near zero as the
 board warms and cools.  For another board, record the frequency at several temperatures and write your own table.
+
+**Kernel command line (optional).**  The author appends `nohz=off cpuidle.off=1` to the end of the single line in
+`/boot/firmware/cmdline.txt` and reboots (the file stays one line, so add a space and no newline).  `nohz=off` keeps the
+timer tick running while the CPU is idle, and `cpuidle.off=1` stops the CPU entering idle states, both to shorten and
+steady the latency of the PPS interrupt.  They cost a little power and heat, which also moves the oscillator's frequency
+slightly.  Only tried on a Raspberry Pi 5, and their benefit has not been measured separately.  After the reboot,
+`cat /proc/cmdline` should end with `nohz=off cpuidle.off=1`.
 
 A healthy `chronyc sources` shows the PPS source selected (`#*`) with an offset of a few hundred nanoseconds or
 less, and the network servers as `^-`.
