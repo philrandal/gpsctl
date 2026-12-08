@@ -9,6 +9,7 @@
 #define _DARWIN_C_SOURCE
 #define _POSIX_C_SOURCE 199309L
 
+#include <stdint.h>
 #include <stdlib.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -29,6 +30,12 @@ struct slBuffer {
 // size and endiness.
 extern slBuffer* create_slBuffer( size_t size, Endiness endiness ) {
 
+    // a size so large that adding the header would wrap round is treated like a failed allocation (as safeMalloc() does),
+    // not a NULL return, because callers don't check for one...
+    if( size > SIZE_MAX - sizeof( slBuffer ) ) {
+        fprintf( stderr, "ERROR: slBuffer of %zu bytes is too large\n", size );
+        exit( 1 );
+    }
     size_t memSize = sizeof( slBuffer ) + size;
     slBuffer* result = safeMalloc( memSize );
     memset( result, 0, memSize );  // zero-fill, so no uninitialized heap bytes can ever be sent to the GPS
@@ -97,8 +104,9 @@ extern byte* buffer_slBuffer( slBuffer *buffer ) {
 // is taken.
 extern void put_uint32_slBuffer( slBuffer *buffer, size_t offset, uint32_t value ) {
 
-    // if we're about to write outside our buffer, just bail out...
-    if( (offset + 4) > buffer->size ) return;
+    // if we're about to write outside our buffer, just bail out (written as a subtraction so that an offset near
+    // SIZE_MAX can't wrap round and pass the check)...
+    if( offset > buffer->size || buffer->size - offset < 4 ) return;
 
     byte* b = buffer->buffer;
     if( buffer->endiness == LittleEndian ) {
@@ -121,7 +129,7 @@ extern void put_uint32_slBuffer( slBuffer *buffer, size_t offset, uint32_t value
 extern uint32_t get_uint32_slBuffer( slBuffer *buffer, size_t offset ) {
 
     // if we're about to write outside our buffer, just bail out...
-    if ((offset + 4) > buffer->size) return 0;
+    if (offset > buffer->size || buffer->size - offset < 4) return 0;
 
     byte *b = buffer->buffer;
     return (buffer->endiness == LittleEndian) ?
@@ -150,8 +158,9 @@ extern int32_t get_int32_slBuffer( slBuffer *buffer, size_t offset ) {
 // is taken.
 extern void put_uint16_slBuffer( slBuffer *buffer, size_t offset, uint16_t value ) {
 
-    // if we're about to write outside our buffer, just bail out...
-    if( (offset + 2) > buffer->size ) return;
+    // if we're about to write outside our buffer, just bail out (written as a subtraction so that an offset near
+    // SIZE_MAX can't wrap round and pass the check)...
+    if( offset > buffer->size || buffer->size - offset < 2 ) return;
 
     byte* b = buffer->buffer;
     if( buffer->endiness == LittleEndian ) {
@@ -170,7 +179,7 @@ extern void put_uint16_slBuffer( slBuffer *buffer, size_t offset, uint16_t value
 extern uint16_t get_uint16_slBuffer( slBuffer *buffer, size_t offset ) {
 
     // if we're about to write outside our buffer, just bail out...
-    if ((offset + 2) > buffer->size) return 0;
+    if (offset > buffer->size || buffer->size - offset < 2) return 0;
 
     byte *b = buffer->buffer;
     return (uint16_t) ((buffer->endiness == LittleEndian) ?
@@ -199,8 +208,9 @@ extern int16_t get_int16_slBuffer( slBuffer *buffer, size_t offset ) {
 // is taken.
 extern void put_uint8_slBuffer( slBuffer *buffer, size_t offset, uint8_t value ) {
 
-    // if we're about to write outside our buffer, just bail out...
-    if( (offset + 1) > buffer->size ) return;
+    // if we're about to write outside our buffer, just bail out (written as a subtraction so that an offset near
+    // SIZE_MAX can't wrap round and pass the check)...
+    if( offset > buffer->size || buffer->size - offset < 1 ) return;
 
     buffer->buffer[offset] = (byte) value;
 }
@@ -211,7 +221,7 @@ extern void put_uint8_slBuffer( slBuffer *buffer, size_t offset, uint8_t value )
 extern uint8_t get_uint8_slBuffer( slBuffer *buffer, size_t offset ) {
 
     // if we're about to read outside our buffer, just bail out...
-    if ((offset + 1) > buffer->size) return 0;
+    if (offset > buffer->size || buffer->size - offset < 1) return 0;
 
     return (uint8_t) buffer->buffer[offset];
 }

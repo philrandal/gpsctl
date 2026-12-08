@@ -92,6 +92,13 @@ extern char* concat( const char *s1, const char *s2 ) {
     const size_t len1 = s1 ? strlen( s1 ) : 0;
     const size_t len2 = s2 ? strlen( s2 ) : 0;
 
+    // len1 + len2 + 1 must not wrap round.  Like a failed malloc() that's fatal here, not a NULL return, because callers
+    // use the result without checking it...
+    if( (len1 >= SIZE_MAX) || (len2 >= SIZE_MAX - len1) ) {
+        fprintf( stderr, "ERROR: strings too long to concatenate\n" );
+        exit( 1 );
+    }
+
     // get the memory required for the concatenated strings plus the terminator...
     char *result = safeMalloc( len1 + len2 + 1 );
 
