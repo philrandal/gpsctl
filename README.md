@@ -167,14 +167,41 @@ does nothing there; it stays for boards whose driver supports it.  Raspberry Pi'
 parameter for the Pi 4 and Pi 5 (default on): add `dtparam=eee=off` to `/boot/firmware/config.txt` and reboot.  Newer
 kernels may add `ethtool` support for the Pi 5.
 
-**PPS input on a Raspberry Pi 5.**  The receiver's time pulse (TIMEPULSE) output goes to GPIO 18 (pin 12 on the header), and
-the kernel's `pps-gpio` driver turns it into `/dev/pps0`, which chrony reads.  The author uses the Pi 5's RP1 overlay: add
-`dtoverlay=pps-rp1,pin=18` to `/boot/firmware/config.txt` (no spaces; 18 is the default pin, so `dtoverlay=pps-rp1` alone does
-the same) and reboot.  The generic `dtoverlay=pps-gpio,gpiopin=18` also works on other boards.  `pps-rp1` adds a Schmitt trigger
-input (`schmitt-trigger`), pull resistor flags and an optional echo output (`echo`, `echo-pin`, `echo-ms`) that re-emits
-each pulse, handy for measuring the delay with an oscilloscope.  Check with `sudo ppstest /dev/pps0` (from the `pps-tools`
-package): it should show one assert per second.  The parameter names come from Raspberry Pi's overlay documentation
-(`/boot/firmware/overlays/README` on the Pi); only `pps-rp1,pin=18` has been run by the author.
+**PPS input on a 64-bit Raspberry Pi.**  The receiver's time pulse (TIMEPULSE) output goes to GPIO 18 (pin 12 on the header),
+and the kernel's `pps-gpio` driver turns it into `/dev/pps0`, which chrony reads.  Put the overlay in
+`/boot/firmware/config.txt` and reboot.  Model filters keep one entry per board, so the same SD card can move between
+the 64-bit boards:
+
+    # Raspberry Pi 5: the RP1-specific PPS overlay
+    [pi5]
+    dtoverlay=pps-rp1,pin=18
+
+    # Pi Zero 2 W, Pi 3 and Pi 4 (including the 400 and the compute modules): the generic overlay
+    [pi02]
+    dtoverlay=pps-gpio,gpiopin=18
+    [pi3]
+    dtoverlay=pps-gpio,gpiopin=18
+    [pi4]
+    dtoverlay=pps-gpio,gpiopin=18
+
+    # Back to the settings that apply to all hardware
+    [all]
+
+18 is the default pin for both overlays.  `pps-rp1` adds a Schmitt trigger input (`schmitt-trigger`), pull resistor flags
+and an optional echo output (`echo`, `echo-pin`, `echo-ms`) that re-emits each pulse, handy for measuring the delay with
+an oscilloscope.  Check with `sudo ppstest /dev/pps0` (from the `pps-tools` package): it should show one assert per
+second.  The filters and parameter names come from Raspberry Pi's documentation (the `config.txt` page and
+`/boot/firmware/overlays/README` on the Pi); only `pps-rp1,pin=18` has been run by the author, so the `pps-gpio` entries
+are untested.
+
+**Systematic PPS delay on a Raspberry Pi 5.**  The kernel timestamps each PPS edge a few microseconds after it reaches the
+pin, mostly because the RP1 chip sleeps between pulses.  chrony cannot see this: its offsets are relative to the stamped
+edges, so a constant delay never shows up, and it is small beside network jitter.  [Measuring systematic PPS bias on the
+Raspberry Pi 5](https://satpulse.net/2026/09/06/measuring-systematic-pps-bias-on-the-raspberry-pi-5.html) measures it
+(about 11.7 µs, or about 6.2 µs with the RP1's L1 power state disabled), describes how to disable that state and how to
+compensate with the `offset` option on the chrony `refclock PPS` line, and provides the `ppsbias` tool for measuring it
+in software.  On the author's board `ppsbias` gave about 8.5 µs.  Neither the L1 setting nor an `offset` is part of the
+shipped files, because the delay depends on the board, kernel and load.
 
 A healthy `chronyc sources` shows the PPS source selected (`#*`) with an offset of a few hundred nanoseconds or
 less, and the network servers as `^-`.
