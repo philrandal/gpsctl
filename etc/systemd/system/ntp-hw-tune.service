@@ -5,6 +5,8 @@ After=network-online.target
 [Service]
 Type=oneshot
 ExecStart=/bin/sh -c 'echo performance | tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor'
+# EEE: on a Raspberry Pi 5 ethtool reports "EEE status: not supported", so this line does nothing there; use
+# dtparam=eee=off in /boot/firmware/config.txt instead (see the README).
 ExecStart=-/sbin/ethtool --set-eee eth0 eee off
 
 [Install]
