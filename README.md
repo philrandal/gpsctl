@@ -105,7 +105,7 @@ with Raspberry Pi OS (NetworkManager); other setups may need adjusting.
 | `etc/systemd/system/ublox-init.service` | `/etc/systemd/system/` | runs gpsctl at boot, before chrony and gpsd, with options from `/etc/default/gpsctl`, then checks the timing setup and logs the result (`journalctl -u ublox-init`) |
 | `etc/systemd/system/chrony.service.d/wait-for-network.conf` | `/etc/systemd/system/chrony.service.d/` | starts chrony after `network-online.target` |
 | `etc/systemd/system/gpsd.service.d/override.conf` | `/etc/systemd/system/gpsd.service.d/` | starts gpsd after chrony, and restarts it whenever chrony restarts |
-| `etc/systemd/system/ntp-hw-tune.service` | `/etc/systemd/system/` | sets the CPU governor to `performance` and tries to turn EEE off on `eth0` with `ethtool` (ignored where the driver does not offer that, as on the Pi 5, which needs `dtparam=eee=off` instead: see below) |
+| `etc/systemd/system/ntp-hw-tune.service` | `/etc/systemd/system/` | sets the CPU governor to `performance`, tries to turn EEE off on `eth0` with `ethtool` (ignored where the driver does not offer that, as on the Pi 5, which needs `dtparam=eee=off` instead: see below) and, on a Pi 5, keeps the RP1's PCIe link out of its L1 low-power state (see below) |
 | `etc/chrony/chrony.conf` | `/etc/chrony/chrony.conf` | chrony configuration for the GPS and PPS sources |
 | `etc/chrony/chrony.tempcomp` | `/etc/chrony/chrony.tempcomp` | optional temperature-compensation table for the `tempcomp` line in `chrony.conf` (hardware dependent, see below) |
 | `etc/gpsctl.conf` | `/etc/gpsctl.conf` | the receiver settings gpsctl applies at boot and checks against (the variants `gpsctl.conf.default`, `.loose` and `.ublox` are alternatives) |
@@ -200,8 +200,25 @@ edges, so a constant delay never shows up, and it is small beside network jitter
 Raspberry Pi 5](https://satpulse.net/2026/09/06/measuring-systematic-pps-bias-on-the-raspberry-pi-5.html) measures it
 (about 11.7 µs, or about 6.2 µs with the RP1's L1 power state disabled), describes how to disable that state and how to
 compensate with the `offset` option on the chrony `refclock PPS` line, and provides the `ppsbias` tool for measuring it
-in software.  On the author's board `ppsbias` gave about 8.5 µs.  Neither the L1 setting nor an `offset` is part of the
-shipped files, because the delay depends on the board, kernel and load.
+in software.  `ntp-hw-tune.service` writes 0 to the RP1's `l1_aspm` file at boot, so the link stays awake (a small increase
+in power use); a board without that device is left alone.  On the author's board that took `ppsbias` from about 8.5 µs to
+about 3.0 to 3.2 µs, while chrony's own statistics showed no difference in jitter, as expected, since chrony cannot see a
+constant delay.  An `offset` is not part of the shipped files, because the delay depends on the board, kernel and load.
+
+**Temperature and the fan on a Raspberry Pi 5 (optional).**  The oscillator's frequency follows the board temperature: on the
+author's board it rose about 0.115 ppm per °C between 45 and 50 °C, and chrony's offsets were largest just after the
+temperature moved.  The default fan curve starts the fan at 50 °C (`fan_temp0` 50000) and stops it about 5 °C lower
+(`fan_temp0_hyst` 5000), so an idle server's temperature swings by about 4 °C over and over.  A steady temperature suits a
+time server better than a low one.  One way to get it is to raise the first threshold above where the board settles,
+so the fan stays off in normal use and remains as a safety net, for example:
+
+    [pi5]
+    dtparam=fan_temp0=65000
+
+Watch the temperature (`/sys/class/thermal/thermal_zone0/temp`, in millidegrees) to check that it settles below the
+threshold.  If it does not, the alternative is a fan that runs all the time at low speed, for example
+`dtparam=fan_temp0=35000` with `dtparam=fan_temp0_speed=75`.  The fan parameters are in the base `dtparam` section of
+`/boot/firmware/overlays/README`.  The fan settings have not been tested.
 
 A healthy `chronyc sources` shows the PPS source selected (`#*`) with an offset of a few hundred nanoseconds or
 less, and the network servers as `^-`.

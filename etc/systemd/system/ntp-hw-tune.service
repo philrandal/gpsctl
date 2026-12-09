@@ -1,5 +1,5 @@
 [Unit]
-Description=Pin CPU performance governor and disable EEE for NTP
+Description=Pin CPU performance governor, disable EEE and the RP1 PCIe L1 state for NTP
 After=network-online.target
 
 [Service]
@@ -8,6 +8,10 @@ ExecStart=/bin/sh -c 'echo performance | tee /sys/devices/system/cpu/cpu*/cpufre
 # EEE: on a Raspberry Pi 5 ethtool reports "EEE status: not supported", so this line does nothing there; use
 # dtparam=eee=off in /boot/firmware/config.txt instead (see the README).
 ExecStart=-/sbin/ethtool --set-eee eth0 eee off
+# Raspberry Pi 5: keep the RP1's PCIe link out of its L1 low-power state.  Waking from L1 delays the kernel's PPS
+# timestamp by about 5 us (see the README).  The setting is lost at reboot, so it is written here.  A board without
+# that device, or with the file read-only, is left alone ("-" ignores the exit status; $$ is a literal $ for systemd).
+ExecStart=-/bin/sh -c 'f=/sys/bus/pci/devices/0002:01:00.0/link/l1_aspm; [ -w "$$f" ] && echo 0 > "$$f"'
 
 [Install]
 WantedBy=multi-user.target
