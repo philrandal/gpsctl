@@ -167,6 +167,15 @@ does nothing there; it stays for boards whose driver supports it.  Raspberry Pi'
 parameter for the Pi 4 and Pi 5 (default on): add `dtparam=eee=off` to `/boot/firmware/config.txt` and reboot.  Newer
 kernels may add `ethtool` support for the Pi 5.
 
+**PPS input on a Raspberry Pi 5.**  The receiver's time pulse (TIMEPULSE) output goes to GPIO 18 (pin 12 on the header), and
+the kernel's `pps-gpio` driver turns it into `/dev/pps0`, which chrony reads.  The author uses the Pi 5's RP1 overlay: add
+`dtoverlay=pps-rp1,pin=18` to `/boot/firmware/config.txt` (no spaces; 18 is the default pin, so `dtoverlay=pps-rp1` alone does
+the same) and reboot.  The generic `dtoverlay=pps-gpio,gpiopin=18` also works on other boards.  `pps-rp1` adds a Schmitt trigger
+input (`schmitt-trigger`), pull resistor flags and an optional echo output (`echo`, `echo-pin`, `echo-ms`) that re-emits
+each pulse, handy for measuring the delay with an oscilloscope.  Check with `sudo ppstest /dev/pps0` (from the `pps-tools`
+package): it should show one assert per second.  The parameter names come from Raspberry Pi's overlay documentation
+(`/boot/firmware/overlays/README` on the Pi); only `pps-rp1,pin=18` has been run by the author.
+
 A healthy `chronyc sources` shows the PPS source selected (`#*`) with an offset of a few hundred nanoseconds or
 less, and the network servers as `^-`.
 
