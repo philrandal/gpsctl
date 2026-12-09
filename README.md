@@ -105,7 +105,7 @@ with Raspberry Pi OS (NetworkManager); other setups may need adjusting.
 | `etc/systemd/system/ublox-init.service` | `/etc/systemd/system/` | runs gpsctl at boot, before chrony and gpsd, with options from `/etc/default/gpsctl`, then checks the timing setup and logs the result (`journalctl -u ublox-init`) |
 | `etc/systemd/system/chrony.service.d/wait-for-network.conf` | `/etc/systemd/system/chrony.service.d/` | starts chrony after `network-online.target` |
 | `etc/systemd/system/gpsd.service.d/override.conf` | `/etc/systemd/system/gpsd.service.d/` | starts gpsd after chrony, and restarts it whenever chrony restarts |
-| `etc/systemd/system/ntp-hw-tune.service` | `/etc/systemd/system/` | sets the CPU governor to `performance` and turns EEE off on `eth0` (ignored where EEE is unsupported, as on the Pi 5) |
+| `etc/systemd/system/ntp-hw-tune.service` | `/etc/systemd/system/` | sets the CPU governor to `performance` and tries to turn EEE off on `eth0` with `ethtool` (ignored where the driver does not offer that, as on the Pi 5, which needs `dtparam=eee=off` instead: see below) |
 | `etc/chrony/chrony.conf` | `/etc/chrony/chrony.conf` | chrony configuration for the GPS and PPS sources |
 | `etc/chrony/chrony.tempcomp` | `/etc/chrony/chrony.tempcomp` | optional temperature-compensation table for the `tempcomp` line in `chrony.conf` (hardware dependent, see below) |
 | `etc/gpsctl.conf` | `/etc/gpsctl.conf` | the receiver settings gpsctl applies at boot and checks against (the variants `gpsctl.conf.default`, `.loose` and `.ublox` are alternatives) |
@@ -159,6 +159,13 @@ timer tick running while the CPU is idle, and `cpuidle.off=1` stops the CPU ente
 steady the latency of the PPS interrupt.  They cost a little power and heat, which also moves the oscillator's frequency
 slightly.  Only tried on a Raspberry Pi 5, and their benefit has not been measured separately.  After the reboot,
 `cat /proc/cmdline` should end with `nohz=off cpuidle.off=1`.
+
+**Energy Efficient Ethernet on a Raspberry Pi 5 (optional).**  EEE lets the Ethernet link drop into a low-power state, which
+can add latency to packets, so a time server is better without it.  The Pi 5's driver does not offer EEE control through
+`ethtool` (`ethtool --show-eee eth0` says "EEE status: not supported"), so the `ethtool` line in `ntp-hw-tune.service`
+does nothing there; it stays for boards whose driver supports it.  Raspberry Pi's overlay documentation lists an `eee`
+parameter for the Pi 4 and Pi 5 (default on): add `dtparam=eee=off` to `/boot/firmware/config.txt` and reboot.  Newer
+kernels may add `ethtool` support for the Pi 5.
 
 A healthy `chronyc sources` shows the PPS source selected (`#*`) with an offset of a few hundred nanoseconds or
 less, and the network servers as `^-`.
