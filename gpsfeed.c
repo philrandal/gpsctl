@@ -12,7 +12,12 @@
 // Sample sent per good ZDA sentence (when the latest RMC says status A, no older than 2 s):
 //   tv     = system time when the sentence arrived
 //   offset = (UTC time in the sentence) - tv        (a negative number of a few tens of ms)
-//   pulse  = 0, leap = 0 (leap seconds come from chrony's leapseclist)
+//   pulse  = 0
+//   leap   = 1 (insert) or 2 (delete) when the receiver says a leap second is due within the next 24 hours,
+//            otherwise 0.  NMEA carries no leap information, so every 30 s the program polls UBX-NAV-TIMELS
+//            (it owns the port, so the reply simply arrives in the NMEA stream).  [chrony] leap = no turns this off.
+//
+// If the port hangs up (USB unplug, receiver reset) it is closed and reopened every 2 s until it works again.
 //
 #define _GNU_SOURCE
 #include <stdio.h>
@@ -84,17 +89,195 @@ static double now_mono( void ) {
     return ts.tv_sec + ts.tv_nsec / 1e9;
 }
 
-static int sendSample( int sock, const char *path, const struct timeval *tv, double offset ) {
+static int sendSample( int sock, const char *path, const struct timeval *tv, double offset, int leap ) {
     struct sock_sample s;
     memset( &s, 0, sizeof s );
     s.tv = *tv;
     s.offset = offset;
+    s.leap = leap;
     s.magic = SOCK_MAGIC;
     struct sockaddr_un addr;
     memset( &addr, 0, sizeof addr );
     addr.sun_family = AF_UNIX;
     snprintf( addr.sun_path, sizeof addr.sun_path, "%s", path );
     return (int) sendto( sock, &s, sizeof s, 0, (struct sockaddr *) &addr, sizeof addr );
+}
+
+
+// ---- UBX-NAV-TIMELS (leap seconds) ----------------------------------------------------------------------------
+
+static void sendTimelsPoll( int fd ) {
+    uint8_t f[8] = { 0xB5, 0x62, 0x01, 0x26, 0x00, 0x00, 0, 0 };
+    uint8_t a = 0, b = 0;
+    for( int i = 2; i < 6; i++ ) { a += f[i]; b += a; }
+    f[6] = a; f[7] = b;
+    if( write( fd, f, sizeof f ) < 0 && verbose > 1 ) fprintf( stderr, "gpsfeed: poll write failed: %s\n", strerror( errno ) );
+}
+
+typedef struct {
+    enum { U_IDLE, U_SYNC2, U_HEADER, U_PAYLOAD, U_CKA, U_CKB } state;
+    uint8_t cls, id;
+    unsigned len, got;        // got counts header bytes, then payload bytes
+    uint8_t payload[64];
+    uint8_t ckA, ckB;
+} ubxParser;
+
+static void ubxStart( ubxParser *p ) { p->state = U_SYNC2; }
+
+// Feeds one byte of a frame that began with 0xB5.  Returns true when a complete, checksum-correct frame is in
+// p->cls, p->id, p->payload and p->len.  While p->state != U_IDLE the byte belongs to the frame, not to NMEA.
+static bool ubxFeed( ubxParser *p, uint8_t c ) {
+    switch( p->state ) {
+        case U_SYNC2:
+            if( c == 0x62 ) { p->state = U_HEADER; p->got = 0; p->ckA = p->ckB = 0; } else p->state = U_IDLE;
+            return false;
+        case U_HEADER:
+            p->ckA += c; p->ckB += p->ckA;
+            if( p->got == 0 ) p->cls = c;
+            else if( p->got == 1 ) p->id = c;
+            else if( p->got == 2 ) p->len = c;
+            else p->len |= (unsigned) c << 8;
+            if( ++p->got == 4 ) {
+                if( p->len > sizeof p->payload ) { p->state = U_IDLE; return false; }   // not one we want
+                p->got = 0;
+                p->state = p->len ? U_PAYLOAD : U_CKA;
+            }
+            return false;
+        case U_PAYLOAD:
+            p->payload[p->got++] = c;
+            p->ckA += c; p->ckB += p->ckA;
+            if( p->got == p->len ) p->state = U_CKA;
+            return false;
+        case U_CKA:
+            p->state = (c == p->ckA) ? U_CKB : U_IDLE;
+            return false;
+        case U_CKB:
+            p->state = U_IDLE;
+            return c == p->ckB;
+        default:
+            p->state = U_IDLE;
+            return false;
+    }
+}
+
+// Result of the last good NAV-TIMELS: 0, 1 (insert) or 2 (delete); "valid until" is a monotonic deadline.
+static int leapFromTimels( const uint8_t *pl, unsigned len ) {
+    if( len != 24 ) return -1;
+    uint8_t valid = pl[23];
+    int8_t lsChange = (int8_t) pl[11];
+    int32_t tto = (int32_t) ((uint32_t) pl[12] | (uint32_t) pl[13] << 8 | (uint32_t) pl[14] << 16 | (uint32_t) pl[15] << 24);
+    if( !(valid & 0x02) ) return 0;                       // time to the next event not known: say nothing
+    if( lsChange == 0 || tto <= 0 || tto > 86400 ) return 0;
+    return lsChange > 0 ? 1 : 2;
+}
+
+typedef struct {
+    int sock;
+    const char *sockPath;
+    bool leapEnabled;
+    // NMEA line assembly
+    char line[256];
+    size_t len;
+    bool overflow;
+    // state
+    double lastGood;          // monotonic time of the last RMC with status A
+    bool sendFailing;
+    long sent;
+    int leap;                 // 0, 1 or 2, from the last NAV-TIMELS
+    double leapUntil;         // monotonic time after which that answer is too old to use
+    ubxParser ubx;
+} feed;
+
+static void feedReset( feed *s ) {      // after (re)opening the port
+    s->len = 0; s->overflow = false; s->lastGood = -1e9; s->ubx.state = U_IDLE;
+}
+
+static void handleSentence( feed *s, char *line, const struct timeval *arrival ) {
+    if( !nmeaChecksumOk( line ) ) {
+        if( verbose > 1 ) fprintf( stderr, "bad checksum: %s\n", line );
+        return;
+    }
+    char *f[24];
+    int nf = splitFields( line, f, 24 );
+    if( nf >= 3 && strlen( f[0] ) == 5 && strcmp( f[0] + 2, "RMC" ) == 0 ) {
+        if( f[2][0] == 'A' ) s->lastGood = now_mono();
+        return;
+    }
+    if( !(nf >= 5 && strlen( f[0] ) == 5 && strcmp( f[0] + 2, "ZDA" ) == 0) ) return;
+
+    int hh, mm, ss;
+    if( sscanf( f[1], "%2d%2d%2d", &hh, &mm, &ss ) != 3 ) return;
+    const char *dot = strchr( f[1], '.' );
+    double frac = dot ? atof( dot ) : 0;
+    int day = atoi( f[2] ), mon = atoi( f[3] ), year = atoi( f[4] );
+    if( year < 2020 || mon < 1 || mon > 12 || day < 1 || day > 31 || hh > 23 || mm > 59 || ss > 60 ) return;
+
+    struct tm tm;
+    memset( &tm, 0, sizeof tm );
+    tm.tm_year = year - 1900; tm.tm_mon = mon - 1; tm.tm_mday = day;
+    tm.tm_hour = hh; tm.tm_min = mm; tm.tm_sec = ss;          // ss may be 60: timegm carries it into the next minute
+    double gps = (double) timegm( &tm ) + frac;
+    double arr = arrival->tv_sec + arrival->tv_usec / 1e6;
+    double offset = gps - arr;
+
+    bool fixOk = now_mono() - s->lastGood < 2.0;
+    if( !fixOk || offset < -0.9 || offset > 0.9 ) {
+        if( verbose ) fprintf( stderr, "skipped ZDA: %s\n", fixOk ? "offset out of range" : "no valid fix" );
+        return;
+    }
+    int leap = (s->leapEnabled && now_mono() < s->leapUntil) ? s->leap : 0;
+    if( sendSample( s->sock, s->sockPath, arrival, offset, leap ) < 0 ) {
+        if( !s->sendFailing )
+            fprintf( stderr, "gpsfeed: cannot send to %s: %s (will keep trying)\n", s->sockPath, strerror( errno ) );
+        s->sendFailing = true;
+        return;
+    }
+    if( s->sendFailing ) fprintf( stderr, "gpsfeed: sending again\n" );
+    s->sendFailing = false;
+    s->sent++;
+    if( verbose ) fprintf( stderr, "sample %ld offset %+.6f leap %d\n", s->sent, offset, leap );
+}
+
+static void handleBytes( feed *s, const uint8_t *buf, ssize_t n, const struct timeval *arrival ) {
+    for( ssize_t i = 0; i < n; i++ ) {
+        uint8_t c = buf[i];
+        if( s->ubx.state != U_IDLE ) {                     // inside a UBX frame: these bytes are not NMEA
+            if( ubxFeed( &s->ubx, c ) && s->ubx.cls == 0x01 && s->ubx.id == 0x26 ) {
+                int l = leapFromTimels( s->ubx.payload, s->ubx.len );
+                if( l >= 0 ) {
+                    if( verbose && l != s->leap ) fprintf( stderr, "gpsfeed: leap indicator now %d\n", l );
+                    s->leap = l;
+                    s->leapUntil = now_mono() + 120;
+                }
+            }
+            continue;
+        }
+        if( c == 0xB5 ) { ubxStart( &s->ubx ); s->len = 0; continue; }
+        if( c == '$' ) { s->len = 0; s->overflow = false; }
+        if( c == '\r' || c == '\n' ) {
+            if( s->len > 0 && !s->overflow ) {
+                s->line[s->len] = '\0';
+                handleSentence( s, s->line, arrival );
+            }
+            s->len = 0;
+        } else if( s->len < sizeof s->line - 1 ) {
+            s->line[s->len++] = (char) c;
+        } else {
+            s->overflow = true;
+        }
+    }
+}
+
+static int openPort( const char *port, int baud ) {
+    int fd = open( port, O_RDWR | O_NOCTTY | O_CLOEXEC );
+    if( fd < 0 ) return -1;
+    slReturn r = setTermOptions( fd, baud, 8, 1, false, false );
+    if( isErrorReturn( r ) ) { close( fd ); return -1; }
+    return fd;
+}
+
+static void pause_s( double seconds ) {      // sleeps in 100 ms steps so a signal ends it promptly
+    for( int i = 0; i < (int) (seconds * 10) && !stopping; i++ ) usleep( 100000 );
 }
 
 int main( int argc, char **argv ) {
@@ -117,104 +300,59 @@ int main( int argc, char **argv ) {
     gpsctlConf = iniparser_load( confFile );
     if( gpsctlConf == NULL ) { fprintf( stderr, "gpsfeed: cannot read %s\n", confFile ); return 1; }
     const char *port = iniparser_getstring( gpsctlConf, "gpsctl:port", "/dev/serial0" );
-    const char *sockPath = sockOverride ? sockOverride
-                         : iniparser_getstring( gpsctlConf, "chrony:socket", "/var/run/chrony.clk.ttyAMA0.sock" );
 
-    int fd = open( port, O_RDWR | O_NOCTTY | O_CLOEXEC );
-    if( fd < 0 ) { fprintf( stderr, "gpsfeed: cannot open %s: %s\n", port, strerror( errno ) ); return 1; }
-    slReturn r = setTermOptions( fd, baud, 8, 1, false, false );
-    if( isErrorReturn( r ) ) { fprintf( stderr, "gpsfeed: cannot set up %s at %d baud\n", port, baud ); return 1; }
-
-    int sock = socket( AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0 );
-    if( sock < 0 ) { perror( "gpsfeed: socket" ); return 1; }
+    feed s;
+    memset( &s, 0, sizeof s );
+    s.sockPath = sockOverride ? sockOverride
+               : iniparser_getstring( gpsctlConf, "chrony:socket", "/var/run/chrony.clk.ttyAMA0.sock" );
+    s.leapEnabled = iniparser_getboolean( gpsctlConf, "chrony:leap", 1 ) != 0;
+    s.sock = socket( AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0 );
+    if( s.sock < 0 ) { perror( "gpsfeed: socket" ); return 1; }
 
     signal( SIGINT, onSignal );
     signal( SIGTERM, onSignal );
 
-    char line[256];
-    size_t len = 0;
-    bool overflow = false;
-    double lastGood = -1e9;       // monotonic time of the last RMC with status A
-    bool sendFailing = false;
-    long sent = 0;
+    fprintf( stderr, "gpsfeed: %s at %d baud -> %s, leap info %s\n", port, baud, s.sockPath, s.leapEnabled ? "on" : "off" );
 
-    fprintf( stderr, "gpsfeed: %s at %d baud -> %s\n", port, baud, sockPath );
+    bool openFailed = false;
     while( !stopping ) {
-        struct pollfd p = { .fd = fd, .events = POLLIN };
-        int pr = poll( &p, 1, 1000 );
-        if( pr < 0 ) { if( errno == EINTR ) continue; perror( "gpsfeed: poll" ); break; }
-        if( pr == 0 ) continue;
-        if( p.revents & (POLLHUP | POLLERR) && !(p.revents & POLLIN) ) { fprintf( stderr, "gpsfeed: port hung up\n" ); break; }
+        int fd = openPort( port, baud );
+        if( fd < 0 ) {
+            if( !openFailed ) fprintf( stderr, "gpsfeed: cannot open %s (%s), retrying every 2 s\n", port, strerror( errno ) );
+            openFailed = true;
+            pause_s( 2 );
+            continue;
+        }
+        if( openFailed ) fprintf( stderr, "gpsfeed: %s opened again\n", port );
+        openFailed = false;
+        feedReset( &s );
+        double nextPoll = 0;
 
-        char buf[512];
-        ssize_t n = read( fd, buf, sizeof buf );
-        if( n == 0 ) { fprintf( stderr, "gpsfeed: port closed\n" ); break; }
-        if( n < 0 ) { if( errno == EINTR || errno == EAGAIN ) continue; perror( "gpsfeed: read" ); break; }
+        while( !stopping ) {
+            if( s.leapEnabled && now_mono() >= nextPoll ) { sendTimelsPoll( fd ); nextPoll = now_mono() + 30; }
 
-        struct timeval arrival;                         // stamped once per read(), see "known weaknesses" below
-        gettimeofday( &arrival, NULL );
+            struct pollfd p = { .fd = fd, .events = POLLIN };
+            int pr = poll( &p, 1, 1000 );
+            if( pr < 0 ) { if( errno == EINTR ) continue; perror( "gpsfeed: poll" ); break; }
+            if( pr == 0 ) continue;
+            if( (p.revents & (POLLHUP | POLLERR | POLLNVAL)) && !(p.revents & POLLIN) ) break;
 
-        for( ssize_t i = 0; i < n; i++ ) {
-            char c = buf[i];
-            if( c == '$' ) { len = 0; overflow = false; }
-            if( c == '\r' || c == '\n' ) {
-                if( len > 0 && !overflow ) {
-                    line[len] = '\0';
-                    if( nmeaChecksumOk( line ) ) {
-                        char *f[24];
-                        int nf = splitFields( line, f, 24 );
-                        // talker id is 2 characters, then the sentence type
-                        if( nf >= 3 && strlen( f[0] ) == 5 && strcmp( f[0] + 2, "RMC" ) == 0 ) {
-                            if( f[2][0] == 'A' ) lastGood = now_mono();
-                        } else if( nf >= 5 && strlen( f[0] ) == 5 && strcmp( f[0] + 2, "ZDA" ) == 0 ) {
-                            int hh, mm, ss, day, mon, year;
-                            double frac = 0;
-                            if( sscanf( f[1], "%2d%2d%2d", &hh, &mm, &ss ) == 3 ) {
-                                const char *dot = strchr( f[1], '.' );
-                                if( dot ) frac = atof( dot );
-                                day = atoi( f[2] ); mon = atoi( f[3] ); year = atoi( f[4] );
-                                if( year >= 2020 && mon >= 1 && mon <= 12 && day >= 1 && day <= 31 &&
-                                    hh < 24 && mm < 60 && ss < 61 ) {
-                                    struct tm tm;
-                                    memset( &tm, 0, sizeof tm );
-                                    tm.tm_year = year - 1900; tm.tm_mon = mon - 1; tm.tm_mday = day;
-                                    tm.tm_hour = hh; tm.tm_min = mm; tm.tm_sec = ss;
-                                    double gps = (double) timegm( &tm ) + frac;
-                                    double arr = arrival.tv_sec + arrival.tv_usec / 1e6;
-                                    double offset = gps - arr;
-                                    bool fixOk = now_mono() - lastGood < 2.0;
-                                    if( fixOk && offset > -0.9 && offset < 0.9 ) {
-                                        if( sendSample( sock, sockPath, &arrival, offset ) < 0 ) {
-                                            if( !sendFailing )
-                                                fprintf( stderr, "gpsfeed: cannot send to %s: %s (will keep trying)\n",
-                                                         sockPath, strerror( errno ) );
-                                            sendFailing = true;
-                                        } else {
-                                            if( sendFailing ) fprintf( stderr, "gpsfeed: sending again\n" );
-                                            sendFailing = false;
-                                            sent++;
-                                            if( verbose ) fprintf( stderr, "sample %ld offset %+.6f\n", sent, offset );
-                                        }
-                                    } else if( verbose ) {
-                                        fprintf( stderr, "skipped ZDA: %s\n", fixOk ? "offset out of range" : "no valid fix" );
-                                    }
-                                }
-                            }
-                        }
-                    } else if( verbose > 1 ) {
-                        fprintf( stderr, "bad checksum: %s\n", line );
-                    }
-                }
-                len = 0;
-            } else if( len < sizeof line - 1 ) {
-                line[len++] = c;
-            } else {
-                overflow = true;
-            }
+            uint8_t buf[512];
+            ssize_t n = read( fd, buf, sizeof buf );
+            if( n == 0 ) break;
+            if( n < 0 ) { if( errno == EINTR || errno == EAGAIN ) continue; break; }   // EIO: the port is gone
+
+            struct timeval arrival;           // stamped once per read(), see "known weaknesses" below
+            gettimeofday( &arrival, NULL );
+            handleBytes( &s, buf, n, &arrival );
+        }
+        close( fd );
+        if( !stopping ) {
+            fprintf( stderr, "gpsfeed: lost %s, reopening\n", port );
+            pause_s( 1 );
         }
     }
-    close( sock );
-    close( fd );
+    close( s.sock );
     iniparser_freedict( gpsctlConf );
     return 0;
 }
@@ -223,5 +361,7 @@ int main( int argc, char **argv ) {
 //  - arrival is stamped once per read(), so a ZDA that arrives in the same chunk as other sentences gets the
 //    chunk's time, late by the other sentences' transmission time (a few ms at 115200).  Harmless for labelling
 //    a second (needs < 0.5 s) but the offset then carries that error; chrony's `offset` option absorbs the mean.
-//  - leap is always 0, no leap-second awareness; no reconnect after port hangup (exits, systemd restarts it);
+//  - the leap indicator comes from UBX-NAV-TIMELS (M8, 24-byte body), polled every 30 s and trusted for 2 minutes;
+//    if the receiver does not answer, leap stays 0.  Whether chrony uses it depends on the source being selected
+//    (here it is noselect and leapseclist in chrony.conf still applies).
 //  - the baud rate is not discovered (gpsctl/ublox-init has already configured the receiver).
