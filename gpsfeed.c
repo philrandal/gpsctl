@@ -12,6 +12,7 @@
 // Sample sent per good ZDA sentence (when the latest RMC says status A, no older than 2 s):
 //   tv     = system time when the sentence arrived
 //   offset = (UTC time in the sentence) - tv        (a negative number of a few tens of ms)
+//   (the time comes from ZDA; if no ZDA arrives for 3 s, from RMC, which also carries date and time)
 //   pulse  = 0
 //   leap   = 1 (insert) or 2 (delete) when the receiver says a leap second is due within the next 24 hours,
 //            otherwise 0.  NMEA carries no leap information, so every 30 s the program polls UBX-NAV-TIMELS
@@ -181,6 +182,7 @@ typedef struct {
     bool overflow;
     // state
     double lastGood;          // monotonic time of the last RMC with status A
+    double lastZda;           // monotonic time of the last ZDA that was used (or of opening the port)
     bool sendFailing;
     long sent;
     int leap;                 // 0, 1 or 2, from the last NAV-TIMELS
@@ -189,29 +191,13 @@ typedef struct {
 } feed;
 
 static void feedReset( feed *s ) {      // after (re)opening the port
-    s->len = 0; s->overflow = false; s->lastGood = -1e9; s->ubx.state = U_IDLE;
+    s->len = 0; s->overflow = false; s->lastGood = -1e9; s->lastZda = now_mono(); s->ubx.state = U_IDLE;
 }
 
-static void handleSentence( feed *s, char *line, const struct timeval *arrival ) {
-    if( !nmeaChecksumOk( line ) ) {
-        if( verbose > 1 ) fprintf( stderr, "bad checksum: %s\n", line );
-        return;
-    }
-    char *f[24];
-    int nf = splitFields( line, f, 24 );
-    if( nf >= 3 && strlen( f[0] ) == 5 && strcmp( f[0] + 2, "RMC" ) == 0 ) {
-        if( f[2][0] == 'A' ) s->lastGood = now_mono();
-        return;
-    }
-    if( !(nf >= 5 && strlen( f[0] ) == 5 && strcmp( f[0] + 2, "ZDA" ) == 0) ) return;
-
-    int hh, mm, ss;
-    if( sscanf( f[1], "%2d%2d%2d", &hh, &mm, &ss ) != 3 ) return;
-    const char *dot = strchr( f[1], '.' );
-    double frac = dot ? atof( dot ) : 0;
-    int day = atoi( f[2] ), mon = atoi( f[3] ), year = atoi( f[4] );
+// Builds and sends one sample for the UTC time given.  fixOk says the receiver reported a valid fix.
+static void emitSample( feed *s, int year, int mon, int day, int hh, int mm, int ss, double frac,
+                        bool fixOk, const struct timeval *arrival, const char *from ) {
     if( year < 2020 || mon < 1 || mon > 12 || day < 1 || day > 31 || hh > 23 || mm > 59 || ss > 60 ) return;
-
     struct tm tm;
     memset( &tm, 0, sizeof tm );
     tm.tm_year = year - 1900; tm.tm_mon = mon - 1; tm.tm_mday = day;
@@ -220,9 +206,8 @@ static void handleSentence( feed *s, char *line, const struct timeval *arrival )
     double arr = arrival->tv_sec + arrival->tv_usec / 1e6;
     double offset = gps - arr;
 
-    bool fixOk = now_mono() - s->lastGood < 2.0;
     if( !fixOk || offset < -0.9 || offset > 0.9 ) {
-        if( verbose ) fprintf( stderr, "skipped ZDA: %s\n", fixOk ? "offset out of range" : "no valid fix" );
+        if( verbose ) fprintf( stderr, "skipped %s: %s\n", from, fixOk ? "offset out of range" : "no valid fix" );
         return;
     }
     int leap = (s->leapEnabled && now_mono() < s->leapUntil) ? s->leap : 0;
@@ -235,7 +220,38 @@ static void handleSentence( feed *s, char *line, const struct timeval *arrival )
     if( s->sendFailing ) fprintf( stderr, "gpsfeed: sending again\n" );
     s->sendFailing = false;
     s->sent++;
-    if( verbose ) fprintf( stderr, "sample %ld offset %+.6f leap %d\n", s->sent, offset, leap );
+    if( verbose ) fprintf( stderr, "sample %ld (%s) offset %+.6f leap %d\n", s->sent, from, offset, leap );
+}
+
+static void handleSentence( feed *s, char *line, const struct timeval *arrival ) {
+    if( !nmeaChecksumOk( line ) ) {
+        if( verbose > 1 ) fprintf( stderr, "bad checksum: %s\n", line );
+        return;
+    }
+    char *f[24];
+    int nf = splitFields( line, f, 24 );
+    if( nf < 3 || strlen( f[0] ) != 5 ) return;
+
+    int hh, mm, ss;
+    if( strcmp( f[0] + 2, "RMC" ) == 0 ) {
+        if( f[2][0] != 'A' ) return;
+        s->lastGood = now_mono();
+        // Fallback: RMC carries the date and time too.  Used only when no ZDA has been seen for 3 s (or since the
+        // port was opened), so with ZDA enabled there is still one sample a second.
+        if( nf < 10 || now_mono() - s->lastZda < 3.0 ) return;
+        int d, mo, y;
+        if( sscanf( f[1], "%2d%2d%2d", &hh, &mm, &ss ) != 3 || sscanf( f[9], "%2d%2d%2d", &d, &mo, &y ) != 3 ) return;
+        const char *dot = strchr( f[1], '.' );
+        emitSample( s, 2000 + y, mo, d, hh, mm, ss, dot ? atof( dot ) : 0, true, arrival, "RMC" );
+        return;
+    }
+    if( strcmp( f[0] + 2, "ZDA" ) != 0 || nf < 5 ) return;
+
+    if( sscanf( f[1], "%2d%2d%2d", &hh, &mm, &ss ) != 3 ) return;
+    const char *dot = strchr( f[1], '.' );
+    bool fixOk = now_mono() - s->lastGood < 2.0;
+    if( fixOk ) s->lastZda = now_mono();
+    emitSample( s, atoi( f[4] ), atoi( f[3] ), atoi( f[2] ), hh, mm, ss, dot ? atof( dot ) : 0, fixOk, arrival, "ZDA" );
 }
 
 static void handleBytes( feed *s, const uint8_t *buf, ssize_t n, const struct timeval *arrival ) {
