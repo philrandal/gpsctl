@@ -7,7 +7,9 @@
 //
 //   gpsfeed [-B baud] [-c conf] [-s socket] [-v]
 //
-// Configuration (gpsctl.conf):  [gpsctl] port = ...   and, new:  [chrony] socket = ...
+// Configuration (gpsctl.conf):  [gpsctl] port = ...   and, new:  [chrony] socket = ..., leap = yes/no,
+//   source = nmea (default) or ubx.  With ubx the NMEA sentences are ignored (they may all be off): gpsfeed asks the
+//   receiver for UBX-NAV-PVT once a second on its port and takes date, time and fix status from that.
 //
 // Sample sent per good ZDA sentence (when the latest RMC says status A, no older than 2 s):
 //   tv     = system time when the sentence arrived
@@ -24,6 +26,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <errno.h>
@@ -119,7 +122,7 @@ typedef struct {
     enum { U_IDLE, U_SYNC2, U_HEADER, U_PAYLOAD, U_CKA, U_CKB } state;
     uint8_t cls, id;
     unsigned len, got;        // got counts header bytes, then payload bytes
-    uint8_t payload[64];
+    uint8_t payload[128];
     uint8_t ckA, ckB;
 } ubxParser;
 
@@ -176,6 +179,7 @@ typedef struct {
     int sock;
     const char *sockPath;
     bool leapEnabled;
+    bool useUbx;              // time from UBX-NAV-PVT instead of NMEA
     // NMEA line assembly
     char line[256];
     size_t len;
@@ -254,16 +258,40 @@ static void handleSentence( feed *s, char *line, const struct timeval *arrival )
     emitSample( s, atoi( f[4] ), atoi( f[3] ), atoi( f[2] ), hh, mm, ss, dot ? atof( dot ) : 0, fixOk, arrival, "ZDA" );
 }
 
+// UBX-NAV-PVT (M8, 92 bytes): year U2 @4, month @6, day @7, hour @8, min @9, sec @10, valid @11 (bit0 date, bit1 time),
+// nano I4 @16 (can be negative), fixType @20, flags @21 (bit0 gnssFixOK).
+static void handlePvt( feed *s, const uint8_t *pl, const struct timeval *arrival ) {
+    int year = pl[4] | pl[5] << 8;
+    int32_t nano = (int32_t) ((uint32_t) pl[16] | (uint32_t) pl[17] << 8 | (uint32_t) pl[18] << 16 | (uint32_t) pl[19] << 24);
+    bool timeOk = (pl[11] & 0x03) == 0x03;
+    bool fixOk = timeOk && (pl[21] & 0x01) && pl[20] >= 2;
+    emitSample( s, year, pl[6], pl[7], pl[8], pl[9], pl[10], nano / 1e9, fixOk, arrival, "PVT" );
+}
+
+// Asks the receiver to send NAV-PVT every second on the port we are using (the 3-byte CFG-MSG form applies to the
+// current port only).  Sent again every 30 s, so a receiver reset does not leave us without data.
+static void sendPvtEnable( int fd ) {
+    uint8_t f[11] = { 0xB5, 0x62, 0x06, 0x01, 0x03, 0x00, 0x01, 0x07, 0x01, 0, 0 };
+    uint8_t a = 0, b = 0;
+    for( int i = 2; i < 9; i++ ) { a += f[i]; b += a; }
+    f[9] = a; f[10] = b;
+    if( write( fd, f, sizeof f ) < 0 && verbose > 1 ) fprintf( stderr, "gpsfeed: enable write failed: %s\n", strerror( errno ) );
+}
+
 static void handleBytes( feed *s, const uint8_t *buf, ssize_t n, const struct timeval *arrival ) {
     for( ssize_t i = 0; i < n; i++ ) {
         uint8_t c = buf[i];
         if( s->ubx.state != U_IDLE ) {                     // inside a UBX frame: these bytes are not NMEA
-            if( ubxFeed( &s->ubx, c ) && s->ubx.cls == 0x01 && s->ubx.id == 0x26 ) {
-                int l = leapFromTimels( s->ubx.payload, s->ubx.len );
-                if( l >= 0 ) {
-                    if( verbose && l != s->leap ) fprintf( stderr, "gpsfeed: leap indicator now %d\n", l );
-                    s->leap = l;
-                    s->leapUntil = now_mono() + 120;
+            if( ubxFeed( &s->ubx, c ) && s->ubx.cls == 0x01 ) {
+                if( s->ubx.id == 0x26 ) {
+                    int l = leapFromTimels( s->ubx.payload, s->ubx.len );
+                    if( l >= 0 ) {
+                        if( verbose && l != s->leap ) fprintf( stderr, "gpsfeed: leap indicator now %d\n", l );
+                        s->leap = l;
+                        s->leapUntil = now_mono() + 120;
+                    }
+                } else if( s->ubx.id == 0x07 && s->ubx.len == 92 && s->useUbx ) {
+                    handlePvt( s, s->ubx.payload, arrival );
                 }
             }
             continue;
@@ -273,7 +301,7 @@ static void handleBytes( feed *s, const uint8_t *buf, ssize_t n, const struct ti
         if( c == '\r' || c == '\n' ) {
             if( s->len > 0 && !s->overflow ) {
                 s->line[s->len] = '\0';
-                handleSentence( s, s->line, arrival );
+                if( !s->useUbx ) handleSentence( s, s->line, arrival );
             }
             s->len = 0;
         } else if( s->len < sizeof s->line - 1 ) {
@@ -322,13 +350,18 @@ int main( int argc, char **argv ) {
     s.sockPath = sockOverride ? sockOverride
                : iniparser_getstring( gpsctlConf, "chrony:socket", "/var/run/chrony.clk.ttyAMA0.sock" );
     s.leapEnabled = iniparser_getboolean( gpsctlConf, "chrony:leap", 1 ) != 0;
+    const char *source = iniparser_getstring( gpsctlConf, "chrony:source", "nmea" );
+    if( strcasecmp( source, "ubx" ) == 0 ) s.useUbx = true;
+    else if( strcasecmp( source, "nmea" ) != 0 )
+        fprintf( stderr, "gpsfeed: [chrony] source = \"%s\" is not nmea or ubx; using nmea\n", source );
     s.sock = socket( AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0 );
     if( s.sock < 0 ) { perror( "gpsfeed: socket" ); return 1; }
 
     signal( SIGINT, onSignal );
     signal( SIGTERM, onSignal );
 
-    fprintf( stderr, "gpsfeed: %s at %d baud -> %s, leap info %s\n", port, baud, s.sockPath, s.leapEnabled ? "on" : "off" );
+    fprintf( stderr, "gpsfeed: %s at %d baud -> %s, leap info %s, time from %s\n", port, baud, s.sockPath,
+             s.leapEnabled ? "on" : "off", s.useUbx ? "UBX-NAV-PVT" : "NMEA" );
 
     bool openFailed = false;
     while( !stopping ) {
@@ -345,7 +378,11 @@ int main( int argc, char **argv ) {
         double nextPoll = 0;
 
         while( !stopping ) {
-            if( s.leapEnabled && now_mono() >= nextPoll ) { sendTimelsPoll( fd ); nextPoll = now_mono() + 30; }
+            if( now_mono() >= nextPoll ) {
+                if( s.leapEnabled ) sendTimelsPoll( fd );
+                if( s.useUbx ) sendPvtEnable( fd );
+                nextPoll = now_mono() + 30;
+            }
 
             struct pollfd p = { .fd = fd, .events = POLLIN };
             int pr = poll( &p, 1, 1000 );
