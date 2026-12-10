@@ -285,6 +285,12 @@ static void handleBytes( feed *s, const uint8_t *buf, ssize_t n, const struct ti
             if( ubxFeed( &s->ubx, c ) && s->ubx.cls == 0x01 ) {
                 if( s->ubx.id == 0x26 ) {
                     int l = leapFromTimels( s->ubx.payload, s->ubx.len );
+                    if( verbose > 1 && s->ubx.len == 24 ) {
+                        const uint8_t *pl = s->ubx.payload;
+                        int32_t tto = (int32_t) ((uint32_t) pl[12] | (uint32_t) pl[13] << 8 | (uint32_t) pl[14] << 16 | (uint32_t) pl[15] << 24);
+                        fprintf( stderr, "gpsfeed: NAV-TIMELS: current %d s, next change %d s in %ld s, valid 0x%02x\n",
+                                 (int8_t) pl[9], (int8_t) pl[11], (long) tto, pl[23] );
+                    }
                     if( l >= 0 ) {
                         if( verbose && l != s->leap ) fprintf( stderr, "gpsfeed: leap indicator now %d\n", l );
                         s->leap = l;
