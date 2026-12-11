@@ -12,3 +12,5 @@ gcc -Wall -DGPSCTL_BUILD_DATE="\"$build_date\"" -rdynamic -g0 -fno-omit-frame-po
 # -g -fno-omit-frame-pointer -funwind-tables -mapcs -mno-sched-prolog  // magic that allows gdbserver to work
 # -o gpsctl                                                            // specifies output file name
 # -DGPSCTL_BUILD_DATE                                                  // the build time (SOURCE_DATE_EPOCH, else now), shown by --version
+# gpsfeed (prototype): feeds chrony's SOCK refclock from the receiver, in place of gpsd; see README.md
+gcc -Wall -DGPSCTL_BUILD_DATE="\"$build_date\"" -g0 -o gpsfeed gpsfeed.c sl_general.c sl_serial.c sl_return.c sl_buffer.c sl_bits.c sl_options.c cJSON.c ublox.c iniparser.c dictionary.c

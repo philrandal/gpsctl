@@ -11,6 +11,10 @@ include_directories( /usr/local/include )
 set(SOURCE_FILES gpsctl.c sl_general.c sl_general.h ublox.c ublox.h sl_serial.c sl_serial.h sl_buffer.c sl_buffer.h sl_bits.c sl_bits.h cJSON.h cJSON.c sl_options.c sl_options.h sl_return.c sl_return.h iniparser.c iniparser.h dictionary.c dictionary.h)
 add_executable(gpsctl ${SOURCE_FILES})
 
+# gpsfeed (prototype): feeds chrony's SOCK refclock from the receiver, in place of gpsd; see README.md
+set(GPSFEED_SOURCE_FILES gpsfeed.c sl_general.c sl_general.h ublox.c ublox.h sl_serial.c sl_serial.h sl_buffer.c sl_buffer.h sl_bits.c sl_bits.h cJSON.h cJSON.c sl_options.c sl_options.h sl_return.c sl_return.h iniparser.c iniparser.h dictionary.c dictionary.h)
+add_executable(gpsfeed ${GPSFEED_SOURCE_FILES})
+
 # The build time that --version prints.  string(TIMESTAMP ... UTC) honours SOURCE_DATE_EPOCH, so a packaged build is
 # reproducible, but it stops with an error on a malformed value.  Treat anything that is not a non-negative 64-bit
 # timestamp as unset and use the current time, as gpsctl-rs's build.rs does.
@@ -41,3 +45,4 @@ if(GPSCTL_BUILD_DATE STREQUAL "")
     string(TIMESTAMP GPSCTL_BUILD_DATE "%Y-%m-%d %H:%M:%S UTC" UTC)
 endif()
 target_compile_definitions(gpsctl PRIVATE "GPSCTL_BUILD_DATE=\"${GPSCTL_BUILD_DATE}\"")
+target_compile_definitions(gpsfeed PRIVATE "GPSCTL_BUILD_DATE=\"${GPSCTL_BUILD_DATE}\"")
