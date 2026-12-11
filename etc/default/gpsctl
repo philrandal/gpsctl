@@ -1,11 +1,19 @@
-# Options for gpsctl, run by ublox-init.service at boot.  Only settings that differ from the defaults in the unit are
-# needed here; the values below are the unit's own (it also adds -v to PARAMS).  Examples of other PARAMS lines:
-#   PARAMS=-q --configure_for_timing                     no autobaud: the receiver must already be at the rate in gpsctl.conf
+# Options for the programs gpsctl's systemd units run.  Every line below is a commented-out example: the units carry their
+# own defaults (PARAMS=-v -a --configure_for_timing, CHECK_PARAMS=-a --check_timing, FEED_PARAMS=-a), so uncomment and edit
+# only what you want to change.  Several options go on one line, unquoted.
+#
+# ublox-init.service (runs gpsctl at boot, before chrony and gpsd):
+#   PARAMS=-q --configure_for_timing                     no autobaud: the receiver must already be at its usual rate
 #   PARAMS=-a -M 9600 -X 115200 --configure_for_timing   only try rates from 9600 to 115200
-# -a (autobaud) tries 921600 down to 9600 unless -M/-X (or "autobaud minimum"/"autobaud maximum" in gpsctl.conf) narrow it
-# -B 115200 tries 115200 first and leaves the receiver at 115200, so it still finds a receiver that has dropped back to 9600
-PARAMS=-a -B 115200 --configure_for_timing
+# -a (autobaud) tries "baud rate" from gpsctl.conf first, then 921600 down to 9600 unless -M/-X (or "autobaud minimum"/"autobaud
+# maximum" in gpsctl.conf) narrow it, so it still finds a receiver that has dropped back to 9600.  --configure_for_timing then
+# leaves the receiver at "baud rate" (no such line, or 0: it is left where it was found).  -B 115200 on this line overrides it.
+#PARAMS=-v -a --configure_for_timing
+#
 # After configuring, ublox-init runs gpsctl again with CHECK_PARAMS to check the receiver against gpsctl.conf and look at its
 # time (PASS/FAIL lines in "journalctl -u ublox-init").  A failed check is only reported: it never stops chrony or gpsd.
-# Set CHECK_PARAMS= (empty) to switch the check off.  It needs the receiver's rate: -a finds it, and -B tries it first.
-CHECK_PARAMS=-a -B 115200 --check_timing
+# Set CHECK_PARAMS= (empty) to switch the check off.  It needs the receiver's rate: -a finds it, and tries "baud rate" first.
+#CHECK_PARAMS=-a --check_timing
+#
+# gpsfeed.service (optional, instead of gpsd): -v or -vv for more log, -a to find the receiver's rate, -B to name it.
+#FEED_PARAMS=-a

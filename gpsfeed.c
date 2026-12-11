@@ -7,7 +7,7 @@
 //
 //   gpsfeed [-a] [-B baud] [-c conf] [-s socket] [-v] [-V] [-h]    (see gpsfeed --help)
 //
-// Configuration (gpsctl.conf):  [gpsctl] port = ...   and, new:  [chrony] socket = ..., leap = yes/no,
+// Configuration (gpsctl.conf):  [gpsctl] port = ...   and, new:  [gpsfeed] socket = ..., leap = yes/no,
 //   source = nmea (default) or ubx.  With ubx the NMEA sentences are ignored (they may all be off): gpsfeed asks the
 //   receiver for UBX-NAV-PVT once a second on its port and takes date, time and fix status from that.
 //
@@ -18,7 +18,7 @@
 //   pulse  = 0
 //   leap   = 1 (insert) or 2 (delete) when the receiver says a leap second is due within the next 24 hours,
 //            otherwise 0.  NMEA carries no leap information, so every 30 s the program polls UBX-NAV-TIMELS
-//            (it owns the port, so the reply simply arrives in the NMEA stream).  [chrony] leap = no turns this off.
+//            (it owns the port, so the reply simply arrives in the NMEA stream).  [gpsfeed] leap = no turns this off.
 //
 // If the port hangs up (USB unplug, receiver reset) it is closed and reopened every 2 s until it works again.
 //
@@ -104,18 +104,19 @@ static void printHelp( void ) {
 "\n"
 "usage: gpsfeed [options]\n"
 "\n"
-"  -a, --autobaud       find the receiver's rate: listen at -B first, then at the other rates between\n"
+"  -a, --autobaud       find the receiver's rate: listen at -B (or \"baud rate\") first, then at the other rates between\n"
 "                       [gpsctl] autobaud minimum and maximum, at the start and whenever the data turns\n"
 "                       garbled (it only listens; nothing is sent while looking)\n"
-"  -B, --baud=RATE      serial rate of the receiver (default 115200); with -a, the first rate tried\n"
+"  -B, --baud=RATE      serial rate of the receiver (default: \"baud rate\" in\n"
+"                       gpsctl.conf, else 115200); with -a, the first rate tried\n"
 "  -c, --config=FILE    configuration file (default /etc/gpsctl.conf)\n"
-"  -s, --socket=PATH    chrony's SOCK refclock socket (default: [chrony] socket in the\n"
+"  -s, --socket=PATH    chrony's SOCK refclock socket (default: [gpsfeed] socket in the\n"
 "                       configuration, else /var/run/chrony.clk.ttyAMA0.sock)\n"
 "  -v, --verbose        show each sample; given twice, also the leap data and bad checksums\n"
 "  -V, --version        print the version and exit\n"
 "  -h, --help           print this help and exit\n"
 "\n"
-"The configuration file is gpsctl's: [gpsctl] port, and [chrony] socket, source (nmea or ubx)\n"
+"The configuration file is gpsctl's: [gpsctl] port, and [gpsfeed] socket, source (nmea or ubx)\n"
 "and leap (yes or no).  Run it as root; chrony's socket is root-only.  Use it instead of gpsd,\n"
 "not with it: they would both want the port.\n" );
 }
@@ -381,7 +382,7 @@ static void checkSilence( feed *s ) {
         fprintf( stderr, "gpsfeed: no sample sent for 10 s: no UBX-NAV-PVT with a valid fix is arriving\n" );
     else
         fprintf( stderr, "gpsfeed: no sample sent for 10 s: no ZDA (or RMC) with a valid fix is arriving; "
-                         "enable NMEA RMC and ZDA in gpsctl.conf, or set [chrony] source = ubx\n" );
+                         "enable NMEA RMC and ZDA in gpsctl.conf, or set [gpsfeed] source = ubx\n" );
 }
 
 static void handleBytes( feed *s, const uint8_t *buf, ssize_t n, const struct timeval *arrival ) {
@@ -499,7 +500,7 @@ static void pause_s( double seconds ) {      // sleeps in 100 ms steps so a sign
 int main( int argc, char **argv ) {
     const char *confFile = "/etc/gpsctl.conf";
     const char *sockOverride = NULL;
-    int baud = 115200;
+    int baud = 0;             // -B, else "baud rate" in gpsctl.conf, else 115200 (settled once the config is read)
     bool autobaud = false;
     int opt;
     static const struct option longOptions[] = {
@@ -525,19 +526,28 @@ int main( int argc, char **argv ) {
     gpsctlConf = iniparser_load( confFile );
     if( gpsctlConf == NULL ) { fprintf( stderr, "gpsfeed: cannot read %s\n", confFile ); return 1; }
     const char *port = iniparser_getstring( gpsctlConf, "gpsctl:port", "/dev/serial0" );
+    if( baud == 0 ) {
+        // the rate gpsctl keeps the receiver at (0 or no entry: no preference)...
+        baud = iniparser_getint( gpsctlConf, "gpsctl:baud rate", 0 );
+        if( baud != 0 && getBaudRateCookie( baud ) < 0 ) {
+            fprintf( stderr, "gpsfeed: gpsctl:baud rate = %d is not a valid baud rate (4800, 9600, 19200, etc.); ignoring it\n", baud );
+            baud = 0;
+        }
+        if( baud == 0 ) baud = 115200;
+    }
 
     feed s;
     memset( &s, 0, sizeof s );
     s.sockPath = sockOverride ? sockOverride
-               : iniparser_getstring( gpsctlConf, "chrony:socket", "/var/run/chrony.clk.ttyAMA0.sock" );
-    s.leapEnabled = iniparser_getboolean( gpsctlConf, "chrony:leap", 1 ) != 0;
+               : iniparser_getstring( gpsctlConf, "gpsfeed:socket", "/var/run/chrony.clk.ttyAMA0.sock" );
+    s.leapEnabled = iniparser_getboolean( gpsctlConf, "gpsfeed:leap", 1 ) != 0;
     s.autobaud = autobaud;
     int minBaud = iniparser_getint( gpsctlConf, "gpsctl:autobaud minimum", 9600 );
     int maxBaud = iniparser_getint( gpsctlConf, "gpsctl:autobaud maximum", 921600 );
-    const char *source = iniparser_getstring( gpsctlConf, "chrony:source", "nmea" );
+    const char *source = iniparser_getstring( gpsctlConf, "gpsfeed:source", "nmea" );
     if( strcasecmp( source, "ubx" ) == 0 ) s.useUbx = true;
     else if( strcasecmp( source, "nmea" ) != 0 )
-        fprintf( stderr, "gpsfeed: [chrony] source = \"%s\" is not nmea or ubx; using nmea\n", source );
+        fprintf( stderr, "gpsfeed: [gpsfeed] source = \"%s\" is not nmea or ubx; using nmea\n", source );
     s.sock = socket( AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0 );
     if( s.sock < 0 ) { perror( "gpsfeed: socket" ); return 1; }
 
@@ -562,7 +572,7 @@ int main( int argc, char **argv ) {
         if( autobaud ) {
             int found = findRate( fd, curBaud, minBaud, maxBaud );
             if( found ) {
-                fprintf( stderr, "gpsfeed: receiver found at %d baud%s\n", found, found != baud ? " (not the rate asked for with -B)" : "" );
+                fprintf( stderr, "gpsfeed: receiver found at %d baud%s\n", found, found != baud ? " (not the expected rate)" : "" );
                 curBaud = found;
             } else {
                 fprintf( stderr, "gpsfeed: no receiver data found from %d to %d baud; staying at %d baud\n", minBaud, maxBaud, curBaud );

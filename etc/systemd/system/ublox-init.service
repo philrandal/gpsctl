@@ -8,8 +8,8 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-Environment="PARAMS=-v -a -B 115200 --configure_for_timing"
-Environment="CHECK_PARAMS=-a -B 115200 --check_timing"
+Environment="PARAMS=-v -a --configure_for_timing"
+Environment="CHECK_PARAMS=-a --check_timing"
 EnvironmentFile=-/etc/default/gpsctl
 ExecStart=-/usr/local/bin/gpsctl -V
 ExecStart=/bin/bash -c 'for i in 1 2 3; do /usr/local/bin/gpsctl ${PARAMS} && exit 0; [ $i -lt 3 ] && sleep 15; done; exit 1'
