@@ -10,10 +10,15 @@ Conflicts=gpsd.service gpsd.socket
 
 [Service]
 # options from /etc/default/gpsctl can override FEED_PARAMS; the port, the socket, source = nmea|ubx and leap come from
-# /etc/gpsctl.conf ([gpsctl] port, [chrony] socket, source, leap)
-Environment="FEED_PARAMS=-a -B 115200"
+# /etc/gpsctl.conf ([gpsctl] port and baud rate, [gpsfeed] socket, source, leap); -a finds the receiver's rate if it is not at
+# "baud rate" (the rate gpsctl keeps it at)
+Environment="FEED_PARAMS=-a"
 EnvironmentFile=-/etc/default/gpsctl
-ExecStart=/usr/local/bin/gpsfeed ${FEED_PARAMS}
+# logs the version at start, as ublox-init does (the leading - ignores a failure)
+ExecStartPre=-/usr/local/bin/gpsfeed -V
+# $FEED_PARAMS, not ${FEED_PARAMS}: systemd splits the first into separate arguments, but passes the second as one argument
+# ("-a -B 9600" would reach gpsfeed as a single unknown option)
+ExecStart=/usr/local/bin/gpsfeed $FEED_PARAMS
 Restart=on-failure
 RestartSec=5
 

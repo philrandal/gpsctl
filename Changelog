@@ -1,14 +1,22 @@
 Unreleased - Phil Randal and Claude
     gpsfeed (prototype): a separate program, built by build.sh and CMake, that feeds chrony's SOCK refclock from the
         receiver in place of gpsd; chrony still reads the PPS signal itself.  Time from NMEA ZDA (RMC if no ZDA arrives for
-        3 s) or, with [chrony] source = ubx in gpsctl.conf, from UBX-NAV-PVT, which it asks the receiver to send once a second
+        3 s) or, with [gpsfeed] source = ubx in gpsctl.conf, from UBX-NAV-PVT, which it asks the receiver to send once a second
         (so every NMEA sentence can be off).  It sends nothing without a valid fix, sends the leap indicator from
-        UBX-NAV-TIMELS ([chrony] leap), reopens the port after a hangup, keeps trying when chrony restarts, and says so once if
+        UBX-NAV-TIMELS ([gpsfeed] leap), reopens the port after a hangup, keeps trying when chrony restarts, and says so once if
         no sample has been sent for 10 s.  -a finds the receiver's baud rate by listening only (at start, and when data keeps
         arriving but none is valid for 10 s); -V, --help and long options.  etc/systemd/system/gpsfeed.service runs it
-        instead of gpsd (with -a -B 115200); README has a section.  gpsctl_ver.h now holds GPSCTL_VER for both programs.
+        instead of gpsd (with -a); README has a section.  gpsctl_ver.h now holds GPSCTL_VER for both programs.
         Run by hand on a Raspberry Pi 5 with an M8Q (PPS stayed selected, chrony restart recovered, the receiver's leap data
         read); the unit, a long run, a real leap second and a real port unplug have not been tried.
+    New setting "baud rate" in the [gpsctl] section of gpsctl.conf: the rate the receiver belongs at.  -a tries it first,
+        --configure_for_timing moves the receiver there (nothing is sent if it is already there), and gpsfeed expects it;
+        0 or no line changes nothing.  -B on the command line overrides it and works as before.  ublox-init.service,
+        etc/default/gpsctl and gpsfeed.service no longer pass -B 115200, so an /etc/gpsctl.conf from an earlier version needs
+        "baud rate = 115200" added (the shipped gpsctl.conf and its variants have it).
+        etc/default/gpsctl is now all commented-out examples (the units carry the defaults, so it no longer repeats them).  The gpsfeed
+        settings are read from a [gpsfeed] section (socket, source, leap), not [chrony]; gpsfeed.service logs "gpsfeed -V" at start
+        and passes FEED_PARAMS with $, not ${} (which would reach gpsfeed as one argument).
     ntp-hw-tune.service also keeps the Raspberry Pi 5's RP1 PCIe link out of its L1 low-power state (it writes 0 to
         /sys/bus/pci/devices/0002:01:00.0/link/l1_aspm at boot; a board without that file is left alone).  Waking from L1
         delays the kernel's PPS timestamp: on the author's board ppsbias measured about 8.5 us with L1 on and about 3.0 to

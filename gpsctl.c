@@ -81,6 +81,7 @@ struct clientData_slOptions {
     int minBaud;
     int maxBaud;
     int newbaud;
+    int configBaud;     // "baud rate" in gpsctl.conf: the rate the receiver belongs at (0 = leave it alone)
     bool report;
     bool echo;
     int nmea;
@@ -1063,6 +1064,13 @@ static slReturn passiveBaudRateSynchronizer(int fdPort, int maxTimeMs, int verbo
     return nmeaBaudRateSynchronizer(fdPort, (maxTimeMs < PASSIVE_LISTEN_MS) ? maxTimeMs : PASSIVE_LISTEN_MS, verbosity);
 }
 
+// The rate the receiver is expected to be at, and belongs at: -B if it was given, else "baud rate" in gpsctl.conf, else 0
+// (no expectation)...
+static int expectedBaud(const clientData_slOptions* cd) {
+    return (cd->newbaud > 0) ? cd->newbaud : cd->configBaud;
+}
+
+
 // Autobaud action function, which infers the GPS baud rate by trying to synchronize at various baud rates.
 static slReturn actionAutoBaud(const optionDef_slOptions* defs, const psloConfig* config) {
 
@@ -1100,18 +1108,19 @@ static slReturn actionAutoBaud(const optionDef_slOptions* defs, const psloConfig
     // every rate...
     slReturn abResp = makeOkReturn();
     bool found = false;
-    int firstBaud = cd->newbaud;     // the rate the polling sweep tries first (0 for none)
-    if (cd->syncMethod == syncUBX && cd->newbaud > 0) {
-        // The expected rate (-B) is the likeliest, and works even when the receiver's NMEA output is off, which the
+    int expected = expectedBaud(cd);
+    int firstBaud = expected;        // the rate the polling sweep tries first (0 for none)
+    if (cd->syncMethod == syncUBX && expected > 0) {
+        // The expected rate (-B, or "baud rate" in gpsctl.conf) is the likeliest, and works even when the receiver's NMEA output is off, which the
         // listening pass below can't tell.  Send one poll there: a miss costs the receiver one short message...
-        if (V2) printf("Probing the expected %d baud with a single UBX poll first...\n", cd->newbaud);
-        abResp = autoBaudRate(cd->fdPort, cd->newbaud, cd->newbaud, cd->newbaud, ubxProbe, 0);
+        if (V2) printf("Probing the expected %d baud with a single UBX poll first...\n", expected);
+        abResp = autoBaudRate(cd->fdPort, expected, expected, expected, ubxProbe, 0);
         if (isOkReturn(abResp)) {
             found = true;
-            if (V1) printf("Synchronized on %d baud...\n", cd->newbaud);
+            if (V1) printf("Synchronized on %d baud...\n", expected);
         }
         else {
-            if (V1) printf("No answer at %d baud; trying the other rates...\n", cd->newbaud);
+            if (V1) printf("No answer at %d baud; trying the other rates...\n", expected);
             freeReturn(abResp);
             abResp = NULL;
             firstBaud = 0;           // the sweep needn't poll there a second time
@@ -1119,7 +1128,7 @@ static slReturn actionAutoBaud(const optionDef_slOptions* defs, const psloConfig
     }
     if (!found && cd->syncMethod == syncUBX) {
         if (V2) printf("Listening for the receiver's NMEA output first (nothing is sent)...\n");
-        abResp = autoBaudRate(cd->fdPort, cd->minBaud, cd->maxBaud, cd->newbaud, passiveBaudRateSynchronizer, cd->verbosity);
+        abResp = autoBaudRate(cd->fdPort, cd->minBaud, cd->maxBaud, expected, passiveBaudRateSynchronizer, cd->verbosity);
         if (isOkReturn(abResp)) {
             // confirm with a poll, at what should now be the right rate...
             slReturn cfResp = ubxSynchronizer(cd->fdPort, 4000, cd->verbosity);
@@ -1227,12 +1236,12 @@ static slReturn actionBaud(const optionDef_slOptions* defs, const psloConfig* co
 }
 
 
-// New baud rate action function, which changes both the U-Blox GPS baud rate and the host baud rate.
-static slReturn actionNewBaud(const optionDef_slOptions* defs, const psloConfig* config) {
+// Changes both the receiver's UART baud rate and the host's to the given rate (nothing is sent if the receiver is
+// already there), and keeps our idea of the current rate in step with the port...
+static slReturn changeBaudTo(clientData_slOptions* cd, int rate) {
 
-    clientData_slOptions* cd = config->clientData;
-    if (V2) printf("Changing baud rate to %d...\n", cd->newbaud);
-    slReturn resp = ubxChangeBaudRate(cd->fdPort, (unsigned) cd->newbaud, cd->verbosity);
+    if (cd->verbosity >= 2) printf("Changing baud rate to %d...\n", rate);
+    slReturn resp = ubxChangeBaudRate(cd->fdPort, (unsigned) rate, cd->verbosity);
     if (isErrorReturn(resp)) {
         // ubxChangeBaudRate() leaves the port at a rate it can be used at, so there is nothing to gain by closing it
         // here: that would only throw away a working port...
@@ -1241,7 +1250,19 @@ static slReturn actionNewBaud(const optionDef_slOptions* defs, const psloConfig*
     freeReturn(resp);
 
     // ubxChangeBaudRate() has verified the change, so keep our idea of the current baud rate in step with the port...
-    cd->baud = cd->newbaud;
+    cd->baud = rate;
+    return makeOkReturn();
+}
+
+
+// New baud rate action function, which changes both the U-Blox GPS baud rate and the host baud rate.
+static slReturn actionNewBaud(const optionDef_slOptions* defs, const psloConfig* config) {
+
+    clientData_slOptions* cd = config->clientData;
+    slReturn resp = changeBaudTo(cd, cd->newbaud);
+    if (isErrorReturn(resp))
+        return resp;
+    freeReturn(resp);
 
     // the port is now usable at the new baud rate, so apply the configured NMEA setting (best effort)...
     applyNMEASettingBestEffort(cd);
@@ -1452,6 +1473,15 @@ static slReturn actionConfigForTiming(const optionDef_slOptions* defs, const psl
 
     // warn if this isn't a receiver we know...
     warnIfNotM8(cd, NULL);
+
+    // "baud rate" in gpsctl.conf says where the receiver belongs, so move it there (-B, if given, has already done
+    // that, as its action comes first; nothing is sent if the receiver is already at the rate)...
+    if (cd->configBaud > 0 && cd->newbaud == 0) {
+        slReturn cbResp = changeBaudTo(cd, cd->configBaud);
+        if (isErrorReturn(cbResp))
+            return cbResp;
+        freeReturn(cbResp);
+    }
 
     // configure the GPS...
     slReturn ucftResp = ubxConfigForTiming(cd->fdPort, cd->verbosity);
@@ -1832,7 +1862,7 @@ static optionDef_slOptions* getOptionDefs(clientData_slOptions* clientData) {
             NULL,                                                               // constrainer
             actionNewBaud,                                                      // action
             "baud rate",                                                        // argument name
-            "change the U-Blox and host baud rates to the specified standard rate (with -a, that rate is also tried first)"
+            "change the U-Blox and host baud rates to the specified standard rate (with -a, that rate is also tried first); overrides \"baud rate\" in gpsctl.conf, which --configure_for_timing applies"
     };
 
     optionDef_slOptions queryOptionDef = {
@@ -1999,6 +2029,18 @@ static int getConfigBaud(const char *key, int notfound) {
 }
 
 
+// Reads "baud rate" from the configuration: 0 (or no entry) means leave the receiver alone, anything else must be one of
+// the standard rates.  A bad value is reported on stderr and ignored...
+static int getConfigBaudOrNone(const char *key) {
+    int baud = getConfigInt(key, 0, 0, INT_MAX);
+    if (baud != 0 && getBaudRateCookie(baud) < 0) {
+        fprintf(stderr, "Warning: %s = %d is not a valid baud rate (4800, 9600, 19200, etc.); ignoring it\n", key, baud);
+        return 0;
+    }
+    return baud;
+}
+
+
 // What --version prints besides the number: when and for what this binary was built.  build.sh and CMake pass the build
 // time in UTC as GPSCTL_BUILD_DATE (both honour SOURCE_DATE_EPOCH); without it a plain gcc build says "unknown" rather
 // than embedding the compiler's __DATE__ and __TIME__, so that the binary does not change from build to build...
@@ -2072,6 +2114,7 @@ int main(int argc, char *argv[]) {
                                                        ARRAY_SIZE(syncMethodNames), ARRAY_SIZE(syncMethodNames));
     clientData.minBaud = getConfigBaud("gpsctl:autobaud minimum", clientData.minBaud);
     clientData.maxBaud = getConfigBaud("gpsctl:autobaud maximum", clientData.maxBaud);
+    clientData.configBaud = getConfigBaudOrNone("gpsctl:baud rate");
     clientData.nmea =   getConfigBool("nmea:enabled", -1);
     // iniparser_dump_ini(gpsctlConf, stdout);
     psloConfig config = {

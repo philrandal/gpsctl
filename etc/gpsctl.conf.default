@@ -6,6 +6,10 @@ port = /dev/ttyAMA0
 # sync method: ascii = 1, nmea = 2, ubx = 3 (write the number or the name)
 sync method = ubx
 verbosity = 1
+# the rate the receiver belongs at (a standard rate, e.g. 115200).  gpsctl --configure_for_timing moves the receiver
+# there, -a tries it first, and gpsfeed expects it; -B on the command line overrides it.  0, or no line, means no
+# preference: nothing is changed and -a starts from the top of the range
+baud rate = 115200
 # the range of baud rates that -a (autobaud) tries; -M and -X on the command line override these
 autobaud minimum = 9600
 autobaud maximum = 921600

@@ -109,7 +109,7 @@ with Raspberry Pi OS (NetworkManager); other setups may need adjusting.
 | `etc/chrony/chrony.conf` | `/etc/chrony/chrony.conf` | chrony configuration for the GPS and PPS sources |
 | `etc/chrony/chrony.tempcomp` | `/etc/chrony/chrony.tempcomp` | optional temperature-compensation table for the `tempcomp` line in `chrony.conf` (hardware dependent, see below) |
 | `etc/gpsctl.conf` | `/etc/gpsctl.conf` | the receiver settings gpsctl applies at boot and checks against (the variants `gpsctl.conf.default`, `.loose` and `.ublox` are alternatives) |
-| `etc/default/gpsctl` | `/etc/default/gpsctl` | the options `ublox-init.service` passes to gpsctl (`PARAMS`) and to the boot check (`CHECK_PARAMS`) |
+| `etc/default/gpsctl` | `/etc/default/gpsctl` | commented-out examples of the options the units pass to gpsctl (`PARAMS`), to the boot check (`CHECK_PARAMS`) and to gpsfeed (`FEED_PARAMS`); the units' own defaults apply until you uncomment one |
 | `etc/default/gpsd` | `/etc/default/gpsd` | gpsd's devices (`/dev/ttyAMA0` and `/dev/pps0`) and options |
 | `etc/systemd/system/gpsfeed.service` | `/etc/systemd/system/` | optional prototype: runs `gpsfeed` in place of gpsd (see below) |
 
@@ -231,7 +231,7 @@ that gpsd uses, so gpsd can be left out.  chrony still reads the PPS signal itse
 (keep the `refclock SOCK ... refid GPS ... noselect` line and the PPS line with `lock GPS`).  It reads `/etc/gpsctl.conf`
 and, apart from the port, uses a new section:
 
-    [chrony]
+    [gpsfeed]
     # must match the path in chrony.conf's "refclock SOCK" line (this is the default)
     socket = /var/run/chrony.clk.ttyAMA0.sock
     # nmea (default): time from NMEA ZDA, or RMC if no ZDA arrives for 3 s; both need a valid fix (RMC status A).
@@ -256,8 +256,8 @@ and, apart from the port, uses a new section:
 * Nothing is sent without a valid fix.  If no sample has been sent for 10 s, it says so once (for example when RMC or ZDA
   has been turned off in `gpsctl.conf`).  If the port hangs up it is reopened every 2 s.  If chrony is restarted it
   reports that sending failed, once, and carries on when the socket is back.
-* `-v` prints each sample, `-vv` also the leap data from the receiver and bad checksums.  `-B` is the baud rate (default
-  115200), `-a` finds the receiver's rate (see the next point; the unit uses `-a -B 115200`), `-c` another config file, `-s` another socket,
+* `-v` prints each sample, `-vv` also the leap data from the receiver and bad checksums.  `-B` is the baud rate (default:
+  `baud rate` in `gpsctl.conf`, else 115200), `-a` finds the receiver's rate (see the next point; the unit uses `-a`), `-c` another config file, `-s` another socket,
   `-V` prints the version and build details (the same four lines as `gpsctl -V`) and `-h` or `--help` lists the options;
   every option also has a long form (`--baud`, `--config`, `--socket`, `--verbose`, `--version`, `--help`).
 * It must run as root: chrony's socket is `root:root` with mode 0755.
@@ -299,7 +299,7 @@ and re-enable `gpsd` (and `gpsd.socket`).
     -M, --minbaud <baud rate>   specify minimum baud rate for autobaud (default is '9600', or "autobaud minimum" in gpsctl.conf); any standard rate is allowed
     -X, --maxbaud <baud rate>   specify maximum baud rate for autobaud (default is '921600', or "autobaud maximum" in gpsctl.conf); any standard rate is allowed
     -s, --sync[=method]         synchronize using ascii, nmea, ubx data (default is ubx)
-    -B, --newbaud <baud rate>   change the U-Blox and host baud rates to the specified standard rate (with -a, that rate is also tried first)
+    -B, --newbaud <baud rate>   change the U-Blox and host baud rates to the specified standard rate (with -a, that rate is also tried first); overrides "baud rate" in gpsctl.conf, which --configure_for_timing applies
     -n, --nmea <yes/no>         configure whether the GPS sends NMEA data to the serial port (see "Yes or no values" below)
     -Q, --query <query type>    query the GPS for info (see "Query types" below)
         --galileo               configure the GPS for Galileo Satellites
@@ -342,17 +342,24 @@ and re-enable `gpsd` (and `gpsd.socket`).
 With `-a`, *gpsctl* works out the receiver's baud rate by trying the standard rates from the maximum down to the
 minimum (921600 down to 9600 unless told otherwise).  Each rate costs about 1.5 seconds when the receiver is sending
 NMEA, and more when it is not, so narrowing the range or saying where to look first saves time at every start-up:
-* `-B <rate>` together with `-a`: that rate is tried first, with a single UBX poll, so a receiver that is already there
-  is found at once, whether or not it is sending NMEA.  The usual boot-time `-a -B 115200` finds a receiver at 115200
-  in well under a second.  If it is not there, the rest of the range is tried as normal (`-B` still changes the
-  receiver to that rate afterwards); a miss costs one poll timeout, about 1.2 seconds, and sends the receiver only
+* `baud rate = 115200` in the `[gpsctl]` section of `gpsctl.conf` says where the receiver belongs.  With `-a` that rate
+  is tried first, with a single UBX poll, so a receiver that is already there is found at once, whether or not it is
+  sending NMEA.  The usual boot-time `-a` finds a receiver at 115200 in well under a second.
+  `--configure_for_timing` then moves the receiver to that rate (nothing is sent if it is already there); `gpsfeed` and
+  the other programs only look.  `0`, or no line, means no preference: nothing is changed and `-a` starts from the top of
+  the range.  `-B <rate>` on the command line does the same job and overrides the file (and, unlike the file, changes the
+  receiver on any run).
+  The shipped `ublox-init.service`, `etc/default/gpsctl` and `gpsfeed.service` no longer pass `-B 115200`, so an
+  `/etc/gpsctl.conf` from an earlier version needs the `baud rate = 115200` line (or put `-B 115200` back in `PARAMS`,
+  `CHECK_PARAMS` and `FEED_PARAMS`).  If it is not there, the rest of the range is tried as normal (the receiver is still
+  changed to that rate afterwards); a miss costs one poll timeout, about 1.2 seconds, and sends the receiver only
   one short message at the wrong rate.
 * `-M, --minbaud` and `-X, --maxbaud` set the lowest and highest rate tried.  The defaults can be set in the
   `[gpsctl]` section of `gpsctl.conf` as `autobaud minimum` and `autobaud maximum`; the command line overrides the file.
-  A minimum above the maximum is an error.  A `-B` rate outside the range is still tried first.
+  A minimum above the maximum is an error.  A `baud rate` or `-B` rate outside the range is still tried first.
 
 ### Checking the timing setup
-`gpsctl -a -B 115200 --check_timing` asks whether the receiver is set up for timing and has a good time, and prints
+`gpsctl -a --check_timing` asks whether the receiver is set up for timing and has a good time, and prints
 one line per check.  For example:
 
     PASS  Navigation engine: matches the configuration
@@ -382,7 +389,7 @@ one line per check.  For example:
 * Any `FAIL` makes gpsctl exit with an error (`timing check failed: 1 of 8 checks failed`), so scripts can test it.
   A `SKIP` is not a failure.  The output is plain text; `-j` does not change it.
 * Run it after `--configure_for_timing` (options run in a fixed order, so
-  `gpsctl -a -B 115200 --configure_for_timing --check_timing` does both).  Right after a cold start the receiver may
+  `gpsctl -a --configure_for_timing --check_timing` does both).  Right after a cold start the receiver may
   have no fix yet, so the live checks can fail until it has one.
 * `ublox-init.service` runs it after configuring, with the options in `CHECK_PARAMS` (`/etc/default/gpsctl`), and the
   result is in the journal (`journalctl -u ublox-init`).  A failed check never stops chrony or gpsd from starting.
@@ -391,7 +398,7 @@ one line per check.  For example:
 ## Examples
 To autodetect the current baud rate, set the pi and u-blox module to 115200 baud, configure stationary mode, Galileo satellites, and NMEA ZDA output only, and to see what it's doing
 
-     gpsctl -a -B 115200 --configure_for_timing -vv
+     gpsctl -a --configure_for_timing -vv
 
 To autodetect the current baud rate and configure satellites only
 
@@ -431,6 +438,8 @@ To view the current u-blox config
     # sync method: ascii = 1, nmea = 2, ubx = 3 (write the number or the name)
     sync method = ubx
     verbosity = 0
+    # the rate the receiver belongs at: --configure_for_timing moves it there, -a tries it first (0 or no line: leave it alone)
+    baud rate = 115200
     # the range of baud rates that -a (autobaud) tries; -M and -X on the command line override these
     autobaud minimum = 9600
     autobaud maximum = 921600
