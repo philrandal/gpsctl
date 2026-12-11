@@ -5,7 +5,7 @@
 // chrony reads the PPS edge itself; this program only labels the second (use it with "noselect"
 // in chrony.conf, exactly as gpsd's SOCK is used).
 //
-//   gpsfeed [-B baud] [-c conf] [-s socket] [-v]
+//   gpsfeed [-a] [-B baud] [-c conf] [-s socket] [-v] [-V] [-h]    (see gpsfeed --help)
 //
 // Configuration (gpsctl.conf):  [gpsctl] port = ...   and, new:  [chrony] socket = ..., leap = yes/no,
 //   source = nmea (default) or ubx.  With ubx the NMEA sentences are ignored (they may all be off): gpsfeed asks the
@@ -36,6 +36,7 @@
 #include <time.h>
 #include <poll.h>
 #include <getopt.h>
+#include "gpsctl_ver.h"
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/un.h>
@@ -56,6 +57,68 @@ struct sock_sample {            // layout chrony expects
     int _pad;
     int magic;
 };
+
+// What -V prints besides the number: when and for what this binary was built (the same four lines as gpsctl -V).
+// build.sh and CMake pass GPSCTL_BUILD_DATE; a plain gcc build says "unknown".
+#if defined(__aarch64__)
+#define BUILD_ARCH "aarch64"
+#elif defined(__arm__)
+#define BUILD_ARCH "arm"
+#elif defined(__x86_64__)
+#define BUILD_ARCH "x86_64"
+#elif defined(__i386__)
+#define BUILD_ARCH "x86"
+#elif defined(__riscv) && (__riscv_xlen == 64)
+#define BUILD_ARCH "riscv64"
+#elif defined(__riscv)
+#define BUILD_ARCH "riscv32"
+#else
+#define BUILD_ARCH "unknown"
+#endif
+#if defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)
+#define BUILD_ENDIAN "big-endian"
+#else
+#define BUILD_ENDIAN "little-endian"
+#endif
+#if defined(__clang__)
+#define BUILD_COMPILER "clang " __clang_version__
+#elif defined(__GNUC__)
+#define BUILD_COMPILER "gcc " __VERSION__
+#else
+#define BUILD_COMPILER "unknown"
+#endif
+#ifdef GPSCTL_BUILD_DATE
+#define BUILD_DATE GPSCTL_BUILD_DATE
+#else
+#define BUILD_DATE "unknown"
+#endif
+
+static void printVersion( void ) {
+    printf( "gpsfeed version %s\nbuilt %s\narchitecture %s, %d-bit, %s\ncompiler %s\n",
+            GPSCTL_VER, BUILD_DATE, BUILD_ARCH, (int) (sizeof(void*) * 8), BUILD_ENDIAN, BUILD_COMPILER );
+}
+
+static void printHelp( void ) {
+    printf(
+"gpsfeed - feed chrony's SOCK refclock from a u-blox receiver, in place of gpsd (prototype)\n"
+"\n"
+"usage: gpsfeed [options]\n"
+"\n"
+"  -a, --autobaud       find the receiver's rate: listen at -B first, then at the other rates between\n"
+"                       [gpsctl] autobaud minimum and maximum, at the start and whenever the data turns\n"
+"                       garbled (it only listens; nothing is sent while looking)\n"
+"  -B, --baud=RATE      serial rate of the receiver (default 115200); with -a, the first rate tried\n"
+"  -c, --config=FILE    configuration file (default /etc/gpsctl.conf)\n"
+"  -s, --socket=PATH    chrony's SOCK refclock socket (default: [chrony] socket in the\n"
+"                       configuration, else /var/run/chrony.clk.ttyAMA0.sock)\n"
+"  -v, --verbose        show each sample; given twice, also the leap data and bad checksums\n"
+"  -V, --version        print the version and exit\n"
+"  -h, --help           print this help and exit\n"
+"\n"
+"The configuration file is gpsctl's: [gpsctl] port, and [chrony] socket, source (nmea or ubx)\n"
+"and leap (yes or no).  Run it as root; chrony's socket is root-only.  Use it instead of gpsd,\n"
+"not with it: they would both want the port.\n" );
+}
 
 static volatile sig_atomic_t stopping;
 static void onSignal( int sig ) { (void) sig; stopping = 1; }
@@ -187,6 +250,14 @@ typedef struct {
     // state
     double lastGood;          // monotonic time of the last RMC with status A
     double lastZda;           // monotonic time of the last ZDA that was used (or of opening the port)
+    double lastSample;        // monotonic time of the last sample sent (or of opening the port)
+    bool silentWarned;        // "no sample for 10 s" has been said
+    double lastValid;         // monotonic time of the last checksum-valid NMEA sentence or UBX frame
+    double lastByte;          // monotonic time of the last byte received
+    double openedAt;          // monotonic time the port was (re)opened or the rate last changed
+    bool garbledWarned;       // "data is not valid" has been said
+    bool autobaud;            // -a: search for the receiver's rate when the data is garbled
+    int baud;                 // the rate in use now (for messages)
     bool sendFailing;
     long sent;
     int leap;                 // 0, 1 or 2, from the last NAV-TIMELS
@@ -195,7 +266,21 @@ typedef struct {
 } feed;
 
 static void feedReset( feed *s ) {      // after (re)opening the port
-    s->len = 0; s->overflow = false; s->lastGood = -1e9; s->lastZda = now_mono(); s->ubx.state = U_IDLE;
+    s->len = 0; s->overflow = false; s->lastGood = -1e9; s->lastZda = now_mono(); s->lastSample = now_mono(); s->silentWarned = false;
+    s->lastValid = -1e9; s->lastByte = -1e9; s->openedAt = now_mono(); s->garbledWarned = false; s->ubx.state = U_IDLE;
+}
+
+// Bytes are arriving but none of it has been valid NMEA or UBX for 10 s: the usual cause is the wrong baud rate.  (No
+// bytes at all is a dead receiver or UART, and valid messages without samples is a fix or settings problem: neither
+// is a rate problem.)
+static bool garbled( const feed *s ) {
+    double ref = s->lastValid > s->openedAt ? s->lastValid : s->openedAt;
+    return now_mono() - ref >= 10.0 && s->lastByte > ref;
+}
+
+static void markValid( feed *s ) {
+    s->lastValid = now_mono();
+    if( s->garbledWarned ) { fprintf( stderr, "gpsfeed: valid data again at %d baud\n", s->baud ); s->garbledWarned = false; }
 }
 
 // Builds and sends one sample for the UTC time given.  fixOk says the receiver reported a valid fix.
@@ -224,6 +309,8 @@ static void emitSample( feed *s, int year, int mon, int day, int hh, int mm, int
     if( s->sendFailing ) fprintf( stderr, "gpsfeed: sending again\n" );
     s->sendFailing = false;
     s->sent++;
+    s->lastSample = now_mono();
+    if( s->silentWarned ) { fprintf( stderr, "gpsfeed: samples are flowing again\n" ); s->silentWarned = false; }
     if( verbose ) fprintf( stderr, "sample %ld (%s) offset %+.6f leap %d\n", s->sent, from, offset, leap );
 }
 
@@ -278,11 +365,33 @@ static void sendPvtEnable( int fd ) {
     if( write( fd, f, sizeof f ) < 0 && verbose > 1 ) fprintf( stderr, "gpsfeed: enable write failed: %s\n", strerror( errno ) );
 }
 
+// Said once when nothing has been sent for 10 s although the port is open: the usual cause is a receiver that is not
+// sending the sentences (or the UBX message) the chosen source needs, and chrony would otherwise just see a dead source.
+static void checkSilence( feed *s ) {
+    if( garbled( s ) ) {          // a rate problem, not a settings problem: say that instead (-a says it when it searches)
+        if( !s->garbledWarned && !s->autobaud ) {
+            fprintf( stderr, "gpsfeed: data is arriving at %d baud but none of it is valid NMEA or UBX: wrong baud rate? (see -a)\n", s->baud );
+            s->garbledWarned = true;
+        }
+        return;
+    }
+    if( s->silentWarned || s->sendFailing || now_mono() - s->lastSample < 10.0 ) return;
+    s->silentWarned = true;
+    if( s->useUbx )
+        fprintf( stderr, "gpsfeed: no sample sent for 10 s: no UBX-NAV-PVT with a valid fix is arriving\n" );
+    else
+        fprintf( stderr, "gpsfeed: no sample sent for 10 s: no ZDA (or RMC) with a valid fix is arriving; "
+                         "enable NMEA RMC and ZDA in gpsctl.conf, or set [chrony] source = ubx\n" );
+}
+
 static void handleBytes( feed *s, const uint8_t *buf, ssize_t n, const struct timeval *arrival ) {
+    if( n > 0 ) s->lastByte = now_mono();
     for( ssize_t i = 0; i < n; i++ ) {
         uint8_t c = buf[i];
         if( s->ubx.state != U_IDLE ) {                     // inside a UBX frame: these bytes are not NMEA
-            if( ubxFeed( &s->ubx, c ) && s->ubx.cls == 0x01 ) {
+            if( ubxFeed( &s->ubx, c ) ) {
+                markValid( s );
+                if( s->ubx.cls != 0x01 ) continue;
                 if( s->ubx.id == 0x26 ) {
                     int l = leapFromTimels( s->ubx.payload, s->ubx.len );
                     if( verbose > 1 && s->ubx.len == 24 ) {
@@ -307,6 +416,7 @@ static void handleBytes( feed *s, const uint8_t *buf, ssize_t n, const struct ti
         if( c == '\r' || c == '\n' ) {
             if( s->len > 0 && !s->overflow ) {
                 s->line[s->len] = '\0';
+                if( nmeaChecksumOk( s->line ) ) markValid( s );
                 if( !s->useUbx ) handleSentence( s, s->line, arrival );
             }
             s->len = 0;
@@ -316,6 +426,62 @@ static void handleBytes( feed *s, const uint8_t *buf, ssize_t n, const struct ti
             s->overflow = true;
         }
     }
+}
+
+// ---- finding the receiver's baud rate (-a): listen only, nothing is sent ----------------------------------------------
+// gpsctl learned the hard way that every request sent at a wrong rate makes frame errors, and after about 100 of them the
+// receiver switches its UART receiver off for minutes.  So gpsfeed only listens: a rate is accepted when a
+// checksum-valid NMEA sentence or UBX frame comes through at it.
+
+typedef struct { char line[256]; size_t len; bool overflow; ubxParser ubx; } detector;
+
+static bool detectByte( detector *d, uint8_t c ) {
+    if( d->ubx.state != U_IDLE ) return ubxFeed( &d->ubx, c );
+    if( c == 0xB5 ) { ubxStart( &d->ubx ); d->len = 0; return false; }
+    if( c == '$' ) { d->len = 0; d->overflow = false; }
+    if( c == '\r' || c == '\n' ) {
+        bool ok = false;
+        if( d->len > 0 && !d->overflow ) { d->line[d->len] = '\0'; ok = nmeaChecksumOk( d->line ); }
+        d->len = 0;
+        return ok;
+    }
+    if( d->len < sizeof d->line - 1 ) d->line[d->len++] = (char) c; else d->overflow = true;
+    return false;
+}
+
+static bool listenAtRate( int fd, int baud, int ms ) {
+    slReturn r = setTermOptionsBaud( fd, baud );
+    if( isErrorReturn( r ) ) return false;
+    flushRx( fd );
+    detector d;
+    memset( &d, 0, sizeof d );
+    double end = now_mono() + ms / 1000.0;
+    while( !stopping && now_mono() < end ) {
+        struct pollfd p = { .fd = fd, .events = POLLIN };
+        if( poll( &p, 1, 100 ) <= 0 ) continue;
+        uint8_t buf[256];
+        ssize_t n = read( fd, buf, sizeof buf );
+        if( n <= 0 ) return false;
+        for( ssize_t i = 0; i < n; i++ ) if( detectByte( &d, buf[i] ) ) return true;
+    }
+    return false;
+}
+
+// Tries `first` (if above 0), then the standard rates from maxBaud down to minBaud.  Returns the rate that has valid data
+// (the port is left at it), or 0 (the port is left at the last rate tried).
+static int findRate( int fd, int first, int minBaud, int maxBaud ) {
+    static const int rates[] = { 921600, 460800, 230400, 115200, 57600, 38400, 19200, 9600, 4800 };
+    if( first > 0 ) {
+        if( verbose ) fprintf( stderr, "gpsfeed: listening at %d baud\n", first );
+        if( listenAtRate( fd, first, 1500 ) ) return first;
+    }
+    for( size_t i = 0; i < sizeof rates / sizeof rates[0] && !stopping; i++ ) {
+        int b = rates[i];
+        if( b == first || b < minBaud || b > maxBaud || getBaudRateCookie( b ) < 0 ) continue;
+        if( verbose ) fprintf( stderr, "gpsfeed: listening at %d baud\n", b );
+        if( listenAtRate( fd, b, 1500 ) ) return b;
+    }
+    return 0;
 }
 
 static int openPort( const char *port, int baud ) {
@@ -334,18 +500,27 @@ int main( int argc, char **argv ) {
     const char *confFile = "/etc/gpsctl.conf";
     const char *sockOverride = NULL;
     int baud = 115200;
+    bool autobaud = false;
     int opt;
-    while( (opt = getopt( argc, argv, "B:c:s:v" )) != -1 ) {
+    static const struct option longOptions[] = {
+        { "autobaud", no_argument, NULL, 'a' }, { "baud", required_argument, NULL, 'B' }, { "config", required_argument, NULL, 'c' },
+        { "socket", required_argument, NULL, 's' }, { "verbose", no_argument, NULL, 'v' },
+        { "version", no_argument, NULL, 'V' }, { "help", no_argument, NULL, 'h' }, { NULL, 0, NULL, 0 } };
+    while( (opt = getopt_long( argc, argv, "aB:c:s:vVh", longOptions, NULL )) != -1 ) {
         switch( opt ) {
+            case 'a': autobaud = true; break;
             case 'B': baud = atoi( optarg ); break;
             case 'c': confFile = optarg; break;
             case 's': sockOverride = optarg; break;
             case 'v': verbose++; break;
+            case 'V': printVersion(); return 0;
+            case 'h': printHelp(); return 0;
             default:
-                fprintf( stderr, "usage: gpsfeed [-B baud] [-c conf] [-s socket] [-v]\n" );
+                fprintf( stderr, "try gpsfeed --help\n" );
                 return 2;
         }
     }
+    if( optind < argc ) { fprintf( stderr, "gpsfeed: unexpected argument \"%s\"; try gpsfeed --help\n", argv[optind] ); return 2; }
 
     gpsctlConf = iniparser_load( confFile );
     if( gpsctlConf == NULL ) { fprintf( stderr, "gpsfeed: cannot read %s\n", confFile ); return 1; }
@@ -356,6 +531,9 @@ int main( int argc, char **argv ) {
     s.sockPath = sockOverride ? sockOverride
                : iniparser_getstring( gpsctlConf, "chrony:socket", "/var/run/chrony.clk.ttyAMA0.sock" );
     s.leapEnabled = iniparser_getboolean( gpsctlConf, "chrony:leap", 1 ) != 0;
+    s.autobaud = autobaud;
+    int minBaud = iniparser_getint( gpsctlConf, "gpsctl:autobaud minimum", 9600 );
+    int maxBaud = iniparser_getint( gpsctlConf, "gpsctl:autobaud maximum", 921600 );
     const char *source = iniparser_getstring( gpsctlConf, "chrony:source", "nmea" );
     if( strcasecmp( source, "ubx" ) == 0 ) s.useUbx = true;
     else if( strcasecmp( source, "nmea" ) != 0 )
@@ -366,12 +544,13 @@ int main( int argc, char **argv ) {
     signal( SIGINT, onSignal );
     signal( SIGTERM, onSignal );
 
-    fprintf( stderr, "gpsfeed: %s at %d baud -> %s, leap info %s, time from %s\n", port, baud, s.sockPath,
-             s.leapEnabled ? "on" : "off", s.useUbx ? "UBX-NAV-PVT" : "NMEA" );
+    fprintf( stderr, "gpsfeed: %s at %d baud%s -> %s, leap info %s, time from %s\n", port, baud, autobaud ? " (searching if needed)" : "",
+             s.sockPath, s.leapEnabled ? "on" : "off", s.useUbx ? "UBX-NAV-PVT" : "NMEA" );
+    int curBaud = baud;       // the rate that worked last (a reopened port starts there)
 
     bool openFailed = false;
     while( !stopping ) {
-        int fd = openPort( port, baud );
+        int fd = openPort( port, curBaud );
         if( fd < 0 ) {
             if( !openFailed ) fprintf( stderr, "gpsfeed: cannot open %s (%s), retrying every 2 s\n", port, strerror( errno ) );
             openFailed = true;
@@ -380,16 +559,45 @@ int main( int argc, char **argv ) {
         }
         if( openFailed ) fprintf( stderr, "gpsfeed: %s opened again\n", port );
         openFailed = false;
+        if( autobaud ) {
+            int found = findRate( fd, curBaud, minBaud, maxBaud );
+            if( found ) {
+                fprintf( stderr, "gpsfeed: receiver found at %d baud%s\n", found, found != baud ? " (not the rate asked for with -B)" : "" );
+                curBaud = found;
+            } else {
+                fprintf( stderr, "gpsfeed: no receiver data found from %d to %d baud; staying at %d baud\n", minBaud, maxBaud, curBaud );
+                setTermOptionsBaud( fd, curBaud );
+            }
+        }
         feedReset( &s );
-        double nextPoll = 0;
+        s.baud = curBaud;
+        double nextPoll = 0, nextSweep = 0;
 
         while( !stopping ) {
-            if( now_mono() >= nextPoll ) {
+            if( s.autobaud && garbled( &s ) && now_mono() >= nextSweep ) {
+                fprintf( stderr, "gpsfeed: data at %d baud is not valid NMEA or UBX; searching for the receiver's rate\n", curBaud );
+                int found = findRate( fd, curBaud, minBaud, maxBaud );
+                if( found ) {
+                    fprintf( stderr, "gpsfeed: receiver found at %d baud\n", found );
+                    curBaud = found;
+                    feedReset( &s );
+                    s.baud = curBaud;
+                    nextPoll = 0;
+                } else {
+                    fprintf( stderr, "gpsfeed: no receiver data found from %d to %d baud; staying at %d baud, trying again in 60 s\n",
+                             minBaud, maxBaud, curBaud );
+                    setTermOptionsBaud( fd, curBaud );
+                    nextSweep = now_mono() + 60;
+                }
+            }
+            // requests are never sent while the data is garbled: at a wrong rate they only make frame errors
+            if( now_mono() >= nextPoll && !garbled( &s ) ) {
                 if( s.leapEnabled ) sendTimelsPoll( fd );
                 if( s.useUbx ) sendPvtEnable( fd );
                 nextPoll = now_mono() + 30;
             }
 
+            checkSilence( &s );
             struct pollfd p = { .fd = fd, .events = POLLIN };
             int pr = poll( &p, 1, 1000 );
             if( pr < 0 ) { if( errno == EINTR ) continue; perror( "gpsfeed: poll" ); break; }
@@ -423,4 +631,5 @@ int main( int argc, char **argv ) {
 //  - the leap indicator comes from UBX-NAV-TIMELS (M8, 24-byte body), polled every 30 s and trusted for 2 minutes;
 //    if the receiver does not answer, leap stays 0.  Whether chrony uses it depends on the source being selected
 //    (here it is noselect and leapseclist in chrony.conf still applies).
-//  - the baud rate is not discovered (gpsctl/ublox-init has already configured the receiver).
+//  - -a only listens; it follows the receiver to whatever rate it finds and does not set it back (ublox-init does that
+//    at the next boot).

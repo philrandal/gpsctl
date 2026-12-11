@@ -1,0 +1,21 @@
+# OPTIONAL, PROTOTYPE: feeds chrony's SOCK refclock straight from the receiver, in place of gpsd.  Use it instead of
+# gpsd, not with it: they would fight over the port (Conflicts= below stops gpsd when this starts).  chrony still reads
+# the PPS signal itself, so keep the PPS refclock and the "refclock SOCK ... refid GPS ... noselect" line in
+# chrony.conf unchanged.  Needs root: chrony's socket is root-only.
+[Unit]
+Description=Feed chrony's SOCK refclock from the u-blox receiver (replaces gpsd)
+After=ublox-init.service chrony.service
+Wants=chrony.service
+Conflicts=gpsd.service gpsd.socket
+
+[Service]
+# options from /etc/default/gpsctl can override FEED_PARAMS; the port, the socket, source = nmea|ubx and leap come from
+# /etc/gpsctl.conf ([gpsctl] port, [chrony] socket, source, leap)
+Environment="FEED_PARAMS=-a -B 115200"
+EnvironmentFile=-/etc/default/gpsctl
+ExecStart=/usr/local/bin/gpsfeed ${FEED_PARAMS}
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

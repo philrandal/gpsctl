@@ -1,4 +1,14 @@
 Unreleased - Phil Randal and Claude
+    gpsfeed (prototype): a separate program, built by build.sh and CMake, that feeds chrony's SOCK refclock from the
+        receiver in place of gpsd; chrony still reads the PPS signal itself.  Time from NMEA ZDA (RMC if no ZDA arrives for
+        3 s) or, with [chrony] source = ubx in gpsctl.conf, from UBX-NAV-PVT, which it asks the receiver to send once a second
+        (so every NMEA sentence can be off).  It sends nothing without a valid fix, sends the leap indicator from
+        UBX-NAV-TIMELS ([chrony] leap), reopens the port after a hangup, keeps trying when chrony restarts, and says so once if
+        no sample has been sent for 10 s.  -a finds the receiver's baud rate by listening only (at start, and when data keeps
+        arriving but none is valid for 10 s); -V, --help and long options.  etc/systemd/system/gpsfeed.service runs it
+        instead of gpsd (with -a -B 115200); README has a section.  gpsctl_ver.h now holds GPSCTL_VER for both programs.
+        Run by hand on a Raspberry Pi 5 with an M8Q (PPS stayed selected, chrony restart recovered, the receiver's leap data
+        read); the unit, a long run, a real leap second and a real port unplug have not been tried.
     ntp-hw-tune.service also keeps the Raspberry Pi 5's RP1 PCIe link out of its L1 low-power state (it writes 0 to
         /sys/bus/pci/devices/0002:01:00.0/link/l1_aspm at boot; a board without that file is left alone).  Waking from L1
         delays the kernel's PPS timestamp: on the author's board ppsbias measured about 8.5 us with L1 on and about 3.0 to
