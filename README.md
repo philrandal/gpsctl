@@ -148,7 +148,8 @@ To install:
 
 **Temperature compensation is optional and hardware dependent.**  `etc/chrony/chrony.tempcomp` maps the SoC temperature
 (millidegrees, from `/sys/class/thermal/thermal_zone0/temp`) to the oscillator's frequency in ppm.  It was measured on
-one Raspberry Pi 5 only and was not tested on any other board; another board's oscillator, and even another unit of
+one Raspberry Pi 5 only (stress-ng runs on 1, 2 and 3 CPUs to sweep the temperature, logged overnight in an unheated
+room with outdoor temperatures of about -2 C), has not yet been tried in chrony, and was not tested on any other board; another board's oscillator, and even another unit of
 the same model, will behave differently, so the `tempcomp` line in `chrony.conf` is commented out.  To try it, copy the
 table to `/etc/chrony/`, uncomment the line, add `tempcomp` to the `log` line and restart chrony.  Check the sign and
 effect by watching the PPS `Frequency` column in `chronyc sourcestats`: with a good table it stays near zero as the
