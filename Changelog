@@ -19,6 +19,8 @@
         and passes FEED_PARAMS with $, not ${} (which would reach gpsfeed as one argument).
         The 10 s "no sample" message now says RMC is what is needed (it used to ask for RMC and ZDA; ZDA is optional).
         gpsfeed says once per run, "no ZDA is arriving; taking the time from RMC", when it first uses the RMC fallback.
+        The -B help text and README now say when -B changes the receiver: on every run, before the other options, starting from the
+        rate -b gives or -a finds, with nothing sent if it is already there, and not saved in the receiver without --save_config.
     ntp-hw-tune.service also keeps the Raspberry Pi 5's RP1 PCIe link out of its L1 low-power state (it writes 0 to
         /sys/bus/pci/devices/0002:01:00.0/link/l1_aspm at boot; a board without that file is left alone).  Waking from L1
         delays the kernel's PPS timestamp: on the author's board ppsbias measured about 8.5 us with L1 on and about 3.0 to

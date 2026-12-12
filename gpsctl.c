@@ -1862,7 +1862,7 @@ static optionDef_slOptions* getOptionDefs(clientData_slOptions* clientData) {
             NULL,                                                               // constrainer
             actionNewBaud,                                                      // action
             "baud rate",                                                        // argument name
-            "change the U-Blox and host baud rates to the specified standard rate (with -a, that rate is also tried first); overrides \"baud rate\" in gpsctl.conf, which --configure_for_timing applies"
+            "change the U-Blox and host baud rates to the specified standard rate, from the rate given by -b or found by -a (with -a, that rate is also tried first); overrides \"baud rate\" in gpsctl.conf, which only --configure_for_timing applies"
     };
 
     optionDef_slOptions queryOptionDef = {
