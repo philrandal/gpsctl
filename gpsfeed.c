@@ -253,6 +253,7 @@ typedef struct {
     double lastZda;           // monotonic time of the last ZDA that was used (or of opening the port)
     double lastSample;        // monotonic time of the last sample sent (or of opening the port)
     bool silentWarned;        // "no sample for 10 s" has been said
+    bool rmcNoted;            // "taking the time from RMC" has been said (once per run, not per port open)
     double lastValid;         // monotonic time of the last checksum-valid NMEA sentence or UBX frame
     double lastByte;          // monotonic time of the last byte received
     double openedAt;          // monotonic time the port was (re)opened or the rate last changed
@@ -334,6 +335,10 @@ static void handleSentence( feed *s, char *line, const struct timeval *arrival )
         int d, mo, y;
         if( sscanf( f[1], "%2d%2d%2d", &hh, &mm, &ss ) != 3 || sscanf( f[9], "%2d%2d%2d", &d, &mo, &y ) != 3 ) return;
         const char *dot = strchr( f[1], '.' );
+        if( !s->rmcNoted ) {
+            s->rmcNoted = true;
+            fprintf( stderr, "gpsfeed: no ZDA is arriving; taking the time from RMC\n" );
+        }
         emitSample( s, 2000 + y, mo, d, hh, mm, ss, dot ? atof( dot ) : 0, true, arrival, "RMC" );
         return;
     }
@@ -381,8 +386,8 @@ static void checkSilence( feed *s ) {
     if( s->useUbx )
         fprintf( stderr, "gpsfeed: no sample sent for 10 s: no UBX-NAV-PVT with a valid fix is arriving\n" );
     else
-        fprintf( stderr, "gpsfeed: no sample sent for 10 s: no ZDA (or RMC) with a valid fix is arriving; "
-                         "enable NMEA RMC and ZDA in gpsctl.conf, or set [gpsfeed] source = ubx\n" );
+        fprintf( stderr, "gpsfeed: no sample sent for 10 s: no RMC with a valid fix is arriving; "
+                         "enable NMEA RMC (ZDA is optional) in gpsctl.conf, or set [gpsfeed] source = ubx\n" );
 }
 
 static void handleBytes( feed *s, const uint8_t *buf, ssize_t n, const struct timeval *arrival ) {
