@@ -1,4 +1,4 @@
-Unreleased - Phil Randal and Claude
+2026-12-12 - Phil Randal and Claude - Release 2.5.0
     gpsfeed (prototype): a separate program, built by build.sh and CMake, that feeds chrony's SOCK refclock from the
         receiver in place of gpsd; chrony still reads the PPS signal itself.  Time from NMEA ZDA (RMC if no ZDA arrives for
         3 s) or, with [gpsfeed] source = ubx in gpsctl.conf, from UBX-NAV-PVT, which it asks the receiver to send once a second
