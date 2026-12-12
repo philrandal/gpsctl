@@ -299,7 +299,7 @@ and re-enable `gpsd` (and `gpsd.socket`).
     -M, --minbaud <baud rate>   specify minimum baud rate for autobaud (default is '9600', or "autobaud minimum" in gpsctl.conf); any standard rate is allowed
     -X, --maxbaud <baud rate>   specify maximum baud rate for autobaud (default is '921600', or "autobaud maximum" in gpsctl.conf); any standard rate is allowed
     -s, --sync[=method]         synchronize using ascii, nmea, ubx data (default is ubx)
-    -B, --newbaud <baud rate>   change the U-Blox and host baud rates to the specified standard rate (with -a, that rate is also tried first); overrides "baud rate" in gpsctl.conf, which --configure_for_timing applies
+    -B, --newbaud <baud rate>   change the U-Blox and host baud rates to the specified standard rate, from the rate given by -b or found by -a (with -a, that rate is also tried first); overrides "baud rate" in gpsctl.conf, which only --configure_for_timing applies
     -n, --nmea <yes/no>         configure whether the GPS sends NMEA data to the serial port (see "Yes or no values" below)
     -Q, --query <query type>    query the GPS for info (see "Query types" below)
         --galileo               configure the GPS for Galileo Satellites
@@ -347,8 +347,11 @@ NMEA, and more when it is not, so narrowing the range or saying where to look fi
   sending NMEA.  The usual boot-time `-a` finds a receiver at 115200 in well under a second.
   `--configure_for_timing` then moves the receiver to that rate (nothing is sent if it is already there); `gpsfeed` and
   the other programs only look.  `0`, or no line, means no preference: nothing is changed and `-a` starts from the top of
-  the range.  `-B <rate>` on the command line does the same job and overrides the file (and, unlike the file, changes the
-  receiver on any run).
+  the range.  `-B <rate>` on the command line overrides the file and, unlike the file, changes the
+  receiver on every run, not only with `--configure_for_timing`.  It is applied before the other options, starting from
+  wherever the receiver is now (the rate `-b` gives, or the one `-a` finds, so use `-a` unless you are sure), and nothing
+  is sent if the receiver is already at that rate.  The change is not saved in the receiver by itself (add
+  `--save_config`): after a reset or power loss it goes back to its saved rate.
   The shipped `ublox-init.service`, `etc/default/gpsctl` and `gpsfeed.service` no longer pass `-B 115200`, so an
   `/etc/gpsctl.conf` from an earlier version needs the `baud rate = 115200` line (or put `-B 115200` back in `PARAMS`,
   `CHECK_PARAMS` and `FEED_PARAMS`).  If it is not there, the rest of the range is tried as normal (the receiver is still
