@@ -1,3 +1,9 @@
+Unreleased - Phil Randal and Claude
+    etc/chrony/chrony.tempcomp is a new table (36 to 59 C, 21 points), made from stress-ng runs on 1, 2 and 3 CPUs logged overnight in an
+        unheated room with outdoor temperatures of about -2 C; it replaces the table that was wrong between 47 and 52 C.  The
+        tempcomp line in chrony.conf stays commented out, and the new table has not yet been tried in chrony.  The README says how
+        the table was made.
+
 2026-12-12 - Phil Randal and Claude - Release 2.5.0
     gpsfeed (prototype): a separate program, built by build.sh and CMake, that feeds chrony's SOCK refclock from the
         receiver in place of gpsd; chrony still reads the PPS signal itself.  Time from NMEA ZDA (RMC if no ZDA arrives for
