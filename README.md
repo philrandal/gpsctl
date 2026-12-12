@@ -146,11 +146,16 @@ To install:
   `tzdata` package, so normal upgrades keep it current.
 * `hwtimestamp`, `lock_all` and `sched_priority 10` reduce timing jitter on a lightly loaded machine.
 
-**Temperature compensation is optional and hardware dependent.**  `etc/chrony/chrony.tempcomp` maps the SoC temperature
-(millidegrees, from `/sys/class/thermal/thermal_zone0/temp`) to the oscillator's frequency in ppm.  It was measured on
-one Raspberry Pi 5 only (stress-ng runs on 1, 2 and 3 CPUs to sweep the temperature, logged overnight in an unheated
-room with outdoor temperatures of about -2 C), has not yet been tried in chrony, and was not tested on any other board; another board's oscillator, and even another unit of
-the same model, will behave differently, so the `tempcomp` line in `chrony.conf` is commented out.  To try it, copy the
+**Temperature compensation is optional, hardware dependent, and probably not worth it.**  `etc/chrony/chrony.tempcomp` maps
+the SoC temperature (millidegrees, from `/sys/class/thermal/thermal_zone0/temp`) to the oscillator's frequency in ppm.  It
+was measured on one Raspberry Pi 5 only (stress-ng runs on 1, 2 and 3 CPUs to sweep the temperature, logged overnight in
+an unheated room with outdoor temperatures of about -2 C) and was not tested on any other board; another board's
+oscillator, and even another unit of the same model, will behave differently.  **The author's limited testing has shown no
+real benefit**, so the `tempcomp` line in `chrony.conf` is commented out.  There are reasons not to expect much.  That
+sensor reads the temperature of the SoC die, not of the crystal next to it, so a CPU load spike (NTP traffic, say) moves
+the reading while the crystal lags behind, and the table then applies a correction the oscillator does not need; only a
+steady load, or a separate sensor beside the oscillator, avoids that.  And with a PPS source chrony already tracks the
+frequency drift itself, so any benefit would mostly be in holdover, when the GPS is lost.  To try it anyway, copy the
 table to `/etc/chrony/`, uncomment the line, add `tempcomp` to the `log` line and restart chrony.  Check the sign and
 effect by watching the PPS `Frequency` column in `chronyc sourcestats`: with a good table it stays near zero as the
 board warms and cools.  For another board, record the frequency at several temperatures and write your own table.
