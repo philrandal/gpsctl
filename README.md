@@ -399,6 +399,25 @@ one line per check.  For example:
   result is in the journal (`journalctl -u ublox-init`).  A failed check never stops chrony or gpsd from starting.
   Set `CHECK_PARAMS=` to switch it off.
 
+### Looking at what happened at boot
+`journalctl -u ublox-init -b` shows this boot's run of `ublox-init.service`: the version, whether the receiver was found
+at once (`Synchronized on 115200 baud`) or after a search, the change of rate, and the timing check.
+* A receiver that is already at the `baud rate` in `gpsctl.conf` is found with one poll.  A receiver at another rate (after
+  `--factory_reset=yes` or a reset, or because you changed it) logs `No answer at 115200 baud; trying the other rates...`,
+  listens at each rate in turn, and then moves the receiver to `baud rate`.  That has taken 14 to 24 seconds on the
+  author's Pi 5.  Twice it took about a minute.  In the one of those where the receiver's NMEA was
+  captured it carried `More than 100 frame errors, UART RX was disabled`: the receiver's serial input had been switched
+  off, and it answers no poll until it comes back (it did, by itself, both times).  What caused the frame errors is
+  not known.
+* After `--factory_reset=yes` the receiver is at 9600 baud with its factory settings and nothing saved.  It can keep
+  sending at the old rate for a few seconds before it changes; `gpsctl` asks again.  The next boot's `ublox-init`, or
+  `gpsctl -a --configure_for_timing`, puts the receiver back as `gpsctl.conf` says.
+* Straight after a reset the `Time pulse` check has been seen to `SKIP` (the receiver did not answer UBX-TIM-TP) for
+  a minute or more, with the `Hardware` line saying `antenna initializing`.  A skip is not a failure.
+* To see every byte, with times, add the line `GPSCTL_TRACE=1` to `/etc/default/gpsctl` and reboot (or stop `gpsfeed`
+  and `gpsd` and run `systemctl restart ublox-init`).  A search at wrong rates logs thousands of lines, so save them with
+  `journalctl -u ublox-init -b > ublox-init.txt`.  Remove the line afterwards.
+
 ## Examples
 To autodetect the current baud rate, set the pi and u-blox module to 115200 baud, configure stationary mode, Galileo satellites, and NMEA ZDA output only, and to see what it's doing
 
