@@ -37,6 +37,8 @@
 #include <poll.h>
 #include <getopt.h>
 #include <termios.h>
+#include <grp.h>
+#include <sys/stat.h>
 #include "gpsctl_ver.h"
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -113,7 +115,8 @@ static void printHelp( void ) {
 "  -c, --config=FILE    configuration file (default /etc/gpsctl.conf)\n"
 "  -q, --query-port=PATH  make a pseudo-terminal, with a symlink at PATH, that gpsctl can use as its port to query the\n"
 "                       receiver while gpsfeed runs: gpsctl -p PATH -Q fix.  Only UBX polls (read-only requests) get\n"
-"                       through; anything else is refused.  Or [gpsfeed] query port in the configuration\n"
+"                       through; anything else is refused.  Or [gpsfeed] query port in the configuration.  Its group is the\n"
+"                       receiver port's, or [gpsfeed] query group; mode 0660\n"
 "  -s, --socket=PATH    chrony's SOCK refclock socket (default: [gpsfeed] socket in the\n"
 "                       configuration, else /var/run/chrony.clk.ttyAMA0.sock)\n"
 "  -v, --verbose        show each sample; given twice, also the leap data and bad checksums\n"
@@ -507,12 +510,22 @@ static const char *qPath = NULL;
 static ubxParser qParser;
 static double qSkipUntil = 0;     // the pty reports hangup while nobody has its slave open: leave it alone until then
 
-static int openQueryPty( const char *path ) {
+// Who may open the pty: group-readable and writable by the group given (or, by default, the group of the receiver's own
+// port, so whoever can use /dev/ttyAMA0 can use this), because gpsfeed runs as root and a pty is otherwise root:tty 0620.
+static int openQueryPty( const char *path, const char *portPath, const char *group ) {
     int m = posix_openpt( O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC );
     if( m < 0 ) return -1;
     if( grantpt( m ) < 0 || unlockpt( m ) < 0 || ptsname_r( m, qSlave, sizeof qSlave ) != 0 ) { close( m ); return -1; }
     struct termios t;
     if( tcgetattr( m, &t ) == 0 ) { cfmakeraw( &t ); tcsetattr( m, TCSANOW, &t ); }   // no echo of the client's own bytes
+    gid_t gid = (gid_t) -1;
+    struct stat st;
+    if( group && *group ) {
+        struct group *g = getgrnam( group );
+        if( g ) gid = g->gr_gid; else fprintf( stderr, "gpsfeed: [gpsfeed] query group \"%s\" is not a group; using the port's\n", group );
+    }
+    if( gid == (gid_t) -1 && portPath && stat( portPath, &st ) == 0 ) gid = st.st_gid;
+    if( gid != (gid_t) -1 && chown( qSlave, (uid_t) -1, gid ) == 0 ) chmod( qSlave, 0660 );
     unlink( path );
     if( symlink( qSlave, path ) < 0 ) { close( m ); return -1; }
     qPath = path;
@@ -641,7 +654,7 @@ int main( int argc, char **argv ) {
 
     const char *queryPath = queryOverride ? queryOverride : iniparser_getstring( gpsctlConf, "gpsfeed:query port", NULL );
     if( queryPath && *queryPath ) {
-        qMaster = openQueryPty( queryPath );
+        qMaster = openQueryPty( queryPath, port, iniparser_getstring( gpsctlConf, "gpsfeed:query group", NULL ) );
         if( qMaster < 0 ) fprintf( stderr, "gpsfeed: cannot make the query port %s (%s); continuing without it\n", queryPath, strerror( errno ) );
         else fprintf( stderr, "gpsfeed: query port %s (for gpsctl -p %s -Q ...)\n", queryPath, queryPath );
     }
