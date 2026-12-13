@@ -56,6 +56,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <math.h>
+#include <sys/stat.h>
 #include "sl_return.h"
 #include "sl_options.h"
 #include "sl_general.h"
@@ -93,6 +94,7 @@ struct clientData_slOptions {
     bool ubxSynchronized;
     bool nmeaApplied;
     bool sharedPort;
+    bool feedPort;      // the port is gpsfeed's query port, chosen automatically for a -Q-only command line
 };
 
 dictionary *gpsctlConf;
@@ -950,6 +952,37 @@ static slReturn parseCount(void* ptrArg, int intArg, const optionDef_slOptions* 
 #undef CD
 
 
+// A running gpsfeed owns the receiver's port, so a query would fight it for the bytes.  gpsfeed can offer a query port
+// instead ([gpsfeed] query port in gpsctl.conf: a pseudo-terminal that passes only read-only UBX polls to the receiver).
+// When the command line is a query and nothing else, and no port was named with -p, use that port if it is there.
+// Anything else (a setting, a reset, -a, an explicit -p) goes to the receiver's own port as always, so ublox-init at
+// boot, before gpsfeed starts, is unchanged.  A stale symlink left by a crashed gpsfeed is caught when the open fails
+// (see actionSetup); the checks here make sure that what it points at is a pty made by root, not some other device.
+static void chooseFeedPort(clientData_slOptions* cd, const state_slOptions* state) {
+
+    if (!hasShortOption_slOptions('Q', state) || hasShortOption_slOptions('p', state))
+        return;
+    static const char shortActions[] = "eabBns";
+    for (const char* c = shortActions; *c; c++)
+        if (hasShortOption_slOptions(*c, state)) return;
+    static const char* longActions[] = { "save_config", "reset", "factory_reset", "check_timing", "configure_for_timing",
+                                         "galileo", "satellites" };
+    for (size_t i = 0; i < ARRAY_SIZE(longActions); i++)
+        if (hasLongOption_slOptions(longActions[i], state)) return;
+
+    const char* path = iniparser_getstring(gpsctlConf, "gpsfeed:query port", NULL);
+    if (path == NULL || *path == '\0') return;
+    char* resolved = realpath(path, NULL);
+    if (resolved == NULL) return;
+    struct stat st;
+    bool ok = strncmp(resolved, "/dev/pts/", 9) == 0 && stat(resolved, &st) == 0 && S_ISCHR(st.st_mode) && st.st_uid == 0;
+    free(resolved);
+    if (!ok) return;
+    cd->port = path;
+    cd->feedPort = true;
+}
+
+
 // gpsctl takes no positional arguments, so any word left over after option processing means the command line was not
 // understood.  Ignoring it silently made a mistyped command do nothing at all, and made "-e 5" (the optional argument
 // must be attached: "-e5" or "--echo=5") run the echo without its argument, which means forever...
@@ -959,6 +992,7 @@ static slReturn  constrainNoExtras(const optionDef_slOptions* defs, const psloCo
     if (extra != NULL)
         return makeErrorFmtMsgReturn(ERR_ROOT, "unexpected command-line argument \"%s\"", extra);
 
+    chooseFeedPort(config->clientData, state);
     return makeOkReturn();
 }
 
@@ -1648,6 +1682,23 @@ static slReturn openSerialPort(const psloConfig* config) {
 // Setup action function, which opens and configures the serial port.
 static slReturn actionSetup(const optionDef_slOptions* defs, const psloConfig* config) {
     clientData_slOptions* cd = config->clientData;
+
+    // gpsfeed's query port, if one was chosen: when it can't be opened (nobody home, or no permission) fall back to the
+    // receiver's own port, and say so on stderr so that -j output stays clean...
+    if (cd->feedPort) {
+        slReturn feedResp = openSerialPort(config);
+        if (isOkReturn(feedResp)) {
+            freeReturn(feedResp);
+            if (cd->verbosity >= 2) printf("Using gpsfeed's query port (-p %s to use the receiver's own port)\n", cd->port);
+            return makeOkReturn();
+        }
+        fprintf(stderr, "Note: gpsfeed's query port \"%s\" could not be used (%s); using the receiver's own port\n",
+                cd->port, getReturnMsg(feedResp));
+        freeReturn(feedResp);
+        cd->feedPort = false;
+        cd->port = NULL;
+    }
+
     if (cd->port == NULL) {
         cd->port = iniparser_getstring(gpsctlConf, "gpsctl:port", "/dev/serial0");
         slReturn vsd = verifySerialDevice(cd->port);
@@ -1773,7 +1824,8 @@ static optionDef_slOptions* getOptionDefs(clientData_slOptions* clientData) {
             NULL,                                                               // constrainer
             NULL,                                                               // action
             "device",                                                           // argument name
-            "specify the port device (default is '/dev/serial0')"
+            "specify the port device (default is '/dev/serial0', or [gpsctl] port in gpsctl.conf); a command line that is only -Q "
+            "uses gpsfeed's query port ([gpsfeed] query port) instead, when gpsfeed is running, unless -p is given"
     };
 
     optionDef_slOptions autobaudDef = {
@@ -1871,7 +1923,7 @@ static optionDef_slOptions* getOptionDefs(clientData_slOptions* clientData) {
             NULL,                                                               // constrainer
             actionQuery,                                                        // action
             "query type",                                                       // argument name
-            "query the GPS for info (see \"Query types\" below)"
+            "query the GPS for info (see \"Query types\" below); while gpsfeed is running this goes through its query port"
     };
 
     optionDef_slOptions nmeaDef = {

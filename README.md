@@ -246,6 +246,10 @@ and, apart from the port, uses a new section:
     source = ubx
     # send the leap-second indicator (UBX-NAV-TIMELS, polled every 30 s)
     leap = yes
+    # a pseudo-terminal for gpsctl -Q while gpsfeed runs (see "Querying the receiver while gpsfeed runs" below)
+    query port = /run/gpsfeed.tty
+    # who may use it (default: the group of the receiver's own port)
+    #query group = dialout
 
 * The sample is the arrival time and the difference between it and the receiver's UTC time.  chrony only needs the second
   to be right (within half a second), so the few-millisecond jitter of a serial read does not matter, but the delay does
@@ -264,13 +268,13 @@ and, apart from the port, uses a new section:
   reports that sending failed, once, and carries on when the socket is back.
 * `-v` prints each sample, `-vv` also the leap data from the receiver and bad checksums.  `-B` is the baud rate (default:
   `baud rate` in `gpsctl.conf`, else 115200), `-a` finds the receiver's rate (see the next point; the unit uses `-a`), `-c` another config file, `-s` another socket,
-  `-V` prints the version and build details (the same four lines as `gpsctl -V`) and `-h` or `--help` lists the options;
-  every option also has a long form (`--baud`, `--config`, `--socket`, `--verbose`, `--version`, `--help`).
+  `-q` the query port (below), `-V` prints the version and build details (the same four lines as `gpsctl -V`) and `-h` or `--help` lists the options;
+  every option also has a long form (`--baud`, `--config`, `--query-port`, `--socket`, `--verbose`, `--version`, `--help`).
 * It must run as root: chrony's socket is `root:root` with mode 0755.
 * Run by hand on a Raspberry Pi 5 with a u-blox M8Q (NMEA source, then UBX source): chrony kept the PPS source selected
   (`#*`) with the `GPS` source reachable, restarting chrony for a few seconds was recovered, and the receiver answered the
-  leap query (18 s, no leap second pending).  Not yet run: the systemd unit, a long run, a leap second, unplugging a real
-  port, and RMC as the time source on a real receiver.
+  leap query (18 s, no leap second pending), and the query port below answered all five `gpsctl -Q` queries.  Not yet run: the
+  systemd unit, a long run, a leap second, unplugging a real port, and RMC as the time source on a real receiver.
 * The sample's leap field is 1 (insert) or 2 (delete) only when the receiver says a leap second is due within 24 hours;
   chrony may ignore it from a `noselect` source, and `leapseclist` in `chrony.conf` still applies either way.
 
@@ -287,6 +291,30 @@ To use it instead of gpsd (`gpsfeed.service` stops gpsd when it starts):
 
 `ublox-init` still runs first and configures the receiver as before.  To go back, `sudo systemctl disable --now gpsfeed`
 and re-enable `gpsd` (and `gpsd.socket`).
+
+#### Querying the receiver while gpsfeed runs
+gpsfeed holds the receiver's serial port, so `gpsctl` cannot open it while gpsfeed runs (it refuses, naming the process).
+With `query port = /run/gpsfeed.tty` in `[gpsfeed]` (or `gpsfeed -q /run/gpsfeed.tty`), gpsfeed also makes a pseudo-terminal
+there, and `gpsctl -Q` uses it:
+
+    gpsctl -Q fix           # the five query types all work: fix, satellites, hardware, config, version
+    gpsctl -vv -Q config    # -vv says "Using gpsfeed's query port ..."
+
+* `gpsctl` uses the query port by itself when the command line is a query and nothing else, no `-p` is given and the port
+  exists.  Any other command, and any explicit `-p` (`-p /dev/ttyAMA0`), goes to the receiver's own port as always, so
+  `ublox-init` at boot, before gpsfeed has started, is unchanged.  If the query port cannot be opened (a stale link left by a crash, or no
+  permission), gpsctl says so on stderr and uses the receiver's own port.
+* Only read-only requests get through: UBX polls (NAV, MON, TIM and CFG requests, which change nothing).  Anything else
+  (a setting, a save, a reset, a baud rate change) is refused with a NAK, so `gpsctl -p /run/gpsfeed.tty --save_config` says
+  `Received a NAK (gpsfeed query port: only polls are allowed (refused 06-09))`.  Bytes that are not a valid UBX message are dropped.
+  `gpsctl --reset`, `--factory_reset` and the restart after a GNSS change listen for 0.2 s after sending, so that a refusal is
+  reported: a real receiver never acknowledges a reset, and the 0.2 s is added to those commands.
+* The port is `root:` the group of the receiver's own port (so whoever can use `/dev/ttyAMA0` can query), mode 0660;
+  `query group` in `[gpsfeed]` names another group.  gpsctl only accepts a query port that is a pty owned by root.
+* While nobody has the port open gpsfeed ignores it, and it keeps feeding chrony during a query.  Queries
+  are not answered while the receiver's port is down or garbled (gpsctl times out).  This is a prototype: if several
+  gpsctl processes query at once they see each other's replies.  Tried on a Raspberry Pi 5 with an M8Q: all five queries, a
+  refused `--save_config`, and `chronyc tracking` stayed at PPS with sub-microsecond offsets.
 
 ## Usage
 

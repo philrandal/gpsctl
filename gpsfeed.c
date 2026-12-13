@@ -123,8 +123,8 @@ static void printHelp( void ) {
 "  -V, --version        print the version and exit\n"
 "  -h, --help           print this help and exit\n"
 "\n"
-"The configuration file is gpsctl's: [gpsctl] port, and [gpsfeed] socket, source (nmea or ubx)\n"
-"and leap (yes or no).  Run it as root; chrony's socket is root-only.  Use it instead of gpsd,\n"
+"The configuration file is gpsctl's: [gpsctl] port, and [gpsfeed] socket, source (nmea or ubx),\n"
+"leap (yes or no), query port and query group.  Run it as root; chrony's socket is root-only.  Use it instead of gpsd,\n"
 "not with it: they would both want the port.\n" );
 }
 
@@ -578,6 +578,9 @@ static void queryClientBytes( int fd, bool portOk, const uint8_t *buf, ssize_t n
             ubxSendFrame( fd, qParser.cls, qParser.id, qParser.payload, qParser.len );
         } else {
             if( verbose ) fprintf( stderr, "gpsfeed: query %02x-%02x (%u bytes) refused: only polls are allowed\n", qParser.cls, qParser.id, qParser.len );
+            char note[100];     // UBX-INF-NOTICE with the reason, then the NAK: gpsctl adds the text to its error message
+            int nl = snprintf( note, sizeof note, "gpsfeed query port: only polls are allowed (refused %02x-%02x)", qParser.cls, qParser.id );
+            ubxSendFrame( qMaster, 0x04, 0x02, (const uint8_t *) note, (unsigned) nl );
             uint8_t nak[2] = { qParser.cls, qParser.id };
             ubxSendFrame( qMaster, 0x05, 0x00, nak, 2 );
         }

@@ -222,6 +222,30 @@ static void queueReplayHeader(ubxReplay *replay, const byte *hdr) {
 // Waits up to max_ms for a UBX message to be received.  The body (an slBuffer) is only allocated if returns Ok.
 #define UBX_SYNC1 (0xB5)
 #define UBX_SYNC2 (0x62)
+// gpsfeed's query port says why it refuses a command in a UBX-INF-NOTICE sent just before the NAK.  Only text that starts
+// with "gpsfeed" is kept (a real receiver's own INF messages say other things and are none of a NAK's business), and
+// it is added to the NAK's error message.
+static char lastFeedNote[100] = "";
+
+static void noteFeedInfo(const ubxMsg* msg) {
+    if (msg->type.class != 0x04 || msg->body == NULL) return;
+    size_t len = size_slBuffer(msg->body);
+    if (len < 7 || len >= sizeof lastFeedNote) return;
+    const char* text = (const char*) buffer_slBuffer(msg->body);
+    if (strncmp(text, "gpsfeed", 7) != 0) return;
+    for (size_t i = 0; i < len; i++) if ((unsigned char) text[i] < 0x20 || (unsigned char) text[i] > 0x7e) return;
+    memcpy(lastFeedNote, text, len);
+    lastFeedNote[len] = '\0';
+}
+
+// The error for a NAK, with gpsfeed's explanation after it if there is one.
+static slReturn nakError(const char* what) {
+    if (lastFeedNote[0] == '\0') return makeErrorMsgReturn(ERR_ROOT, what);
+    slReturn r = makeErrorFmtMsgReturn(ERR_ROOT, "%s (%s)", what, lastFeedNote);
+    lastFeedNote[0] = '\0';
+    return r;
+}
+
 static slReturn rcvUbxMsgReplay(int fdPort, ubxMsg* msg, int max_ms, ubxReplay *replay) {
 
     ubxMsg nomsg = { {0, 0}, NULL, {0, 0}};
@@ -305,8 +329,10 @@ static slReturn rcvUbxMsgReplay(int fdPort, ubxMsg* msg, int max_ms, ubxReplay *
             }
             freeReturn(rubResp);
             if (count >= 2) {
-                if ((buff[0] == msg->checksum.ck_a) && (buff[1] == msg->checksum.ck_b))
+                if ((buff[0] == msg->checksum.ck_a) && (buff[1] == msg->checksum.ck_b)) {
+                    noteFeedInfo(msg);
                     return makeOkReturn();
+                }
 
                 // A bad checksum usually means we synchronized on a B5 62 that wasn't really a frame start (the
                 // receive buffer began mid-message, or a payload happened to contain the pair), so what we took for
@@ -394,7 +420,7 @@ static slReturn ubxAckWait(int fdPort, ubxType sentType, int max_ms) {
         if (ackMsg.type.id == UBX_ACK_ACK)
             return makeOkReturn();
 
-        return makeErrorMsgReturn(ERR_ROOT, "Received a NAK");
+        return nakError("Received a NAK");
     }
 }
 
@@ -454,6 +480,34 @@ static bool cmpUbxType(ubxType a, ubxType b) {
 }
 
 
+// For a command that a receiver never acknowledges (a reset): send it, then listen for a moment for a NAK.  A real
+// receiver that takes the command says nothing (it is restarting) and the wait ends quietly; gpsfeed's query port
+// refuses anything but a poll with a NAK, and without this the caller would report success for a command that never
+// reached the receiver.  Errors while listening are ignored: a receiver that is already restarting may not read cleanly.
+#define REFUSAL_WAIT_MS 200
+static slReturn sendUbxUnackedMsg(int fdPort, ubxMsg msg) {
+    slReturn sent = sendUbxMsg(fdPort, msg);
+    if (isErrorReturn(sent)) return sent;
+    freeReturn(sent);
+
+    long long start = currentTimeMs();
+    while (true) {
+        long long remaining = REFUSAL_WAIT_MS - (currentTimeMs() - start);
+        if (remaining <= 0) break;
+        ubxMsg in;
+        slReturn rr = rcvUbxMsg(fdPort, &in, (int) remaining);
+        if (isErrorReturn(rr)) { freeReturn(rr); break; }
+        freeReturn(rr);
+        bool ack = in.type.class == UBX_ACK && size_slBuffer(in.body) >= 2 &&
+                   get_uint8_slBuffer(in.body, 0) == msg.type.class && get_uint8_slBuffer(in.body, 1) == msg.type.id;
+        bool nak = ack && in.type.id == UBX_ACK_NAK;
+        free(in.body);
+        if (nak) return nakError("Received a NAK");
+        if (ack) break;
+    }
+    return makeOkReturn();
+}
+
 // Polls the GPX with the given message, then waits for the response and possibly an ACK/NAK.  NOTE: pollUbx takes
 // ownership of pollMsg.body and frees it; callers must NOT free or reuse it afterwards.  The response message
 // body is only allocated on an ok response.
@@ -503,7 +557,7 @@ static slReturn pollUbx(int fdPort, ubxMsg pollMsg, int max_ms, ubxMsg* answer) 
         if (cmpUbxType(answer->type, ut_ACK_NAK)) {
             free(answer->body);
             answer->body = NULL;
-            return makeErrorMsgReturn(ERR_ROOT, "received NAK in response to UBX poll");
+            return nakError("received NAK in response to UBX poll");
         }
 
         // or an ACK-ACK that arrived ahead of the response itself; remember it and keep waiting...
@@ -588,7 +642,7 @@ extern slReturn ubxReset(int fdPort, int verbosity) {
     put_uint8_slBuffer(body, 3, 0);        // reserved
     ubxType type = { UBX_CFG, UBX_CFG_RST };
     ubxMsg msg = createUbxMsg(type, body);
-    slReturn sumResp = sendUbxMsg(fdPort, msg);
+    slReturn sumResp = sendUbxUnackedMsg(fdPort, msg);
     free(body);
     return sumResp;
 }
@@ -961,7 +1015,7 @@ static slReturn ubxHardwareRestartAndWait(int fdPort, int verbosity) {
     put_uint8_slBuffer(body, 3, 0);        // reserved
     ubxType type = { UBX_CFG, UBX_CFG_RST };
     ubxMsg msg = createUbxMsg(type, body);
-    slReturn sendResp = sendUbxMsg(fdPort, msg);  // (never acknowledged)
+    slReturn sendResp = sendUbxUnackedMsg(fdPort, msg);  // (never acknowledged)
     free(body);
     if (isErrorReturn(sendResp))
         return makeErrorMsgReturn(ERR_CAUSE(sendResp), "problem restarting the GPS");
@@ -1010,7 +1064,7 @@ extern slReturn ubxFactoryReset(int fdPort, int verbosity) {
     put_uint32_slBuffer(body,  8, 0xFFFF);  // load mask: all sections
     put_uint8_slBuffer(body, 12, 0x17);     // BBR, flash, EEPROM, SPI flash
     ubxMsg msg = createUbxMsg(ut_CFG_CFG, body);
-    slReturn sendResp = sendUbxMsg(fdPort, msg);
+    slReturn sendResp = sendUbxUnackedMsg(fdPort, msg);
     free(body);
     if (isErrorReturn(sendResp))
         return makeErrorMsgReturn(ERR_CAUSE(sendResp), "problem sending the factory reset to the GPS");
