@@ -300,10 +300,15 @@ there, and `gpsctl -Q` uses it:
     gpsctl -Q fix           # the five query types all work: fix, satellites, hardware, config, version
     gpsctl -vv -Q config    # -vv says "Using gpsfeed's query port ..."
 
-* `gpsctl` uses the query port by itself when the command line is a query and nothing else, no `-p` is given and the port
-  exists.  Any other command, and any explicit `-p` (`-p /dev/ttyAMA0`), goes to the receiver's own port as always, so
-  `ublox-init` at boot, before gpsfeed has started, is unchanged.  If the query port cannot be opened (a stale link left by a crash, or no
-  permission), gpsctl says so on stderr and uses the receiver's own port.
+* When no `-p` is given and the query port exists and can be opened, `gpsctl` uses it and never touches the receiver's own port:
+  `-Q` and `--check_timing` go through it; the baud options (`-a -b -B -M -X -s`) are ignored with a warning when a query goes
+  with them (alone they are refused); and everything that would change the receiver or read its stream (`-e -n --save_config
+  --reset --factory_reset --configure_for_timing --galileo --satellites`) is refused, with a message that says to stop gpsfeed
+  (`sudo systemctl stop gpsfeed`) or to give `-p /dev/ttyAMA0`.  An explicit `-p` goes to that port as always, so `ublox-init` at boot,
+  before gpsfeed has started and before its port exists, is unchanged.  If the query port cannot be opened (a stale link left by a
+  crash, or no permission), gpsctl says so on stderr and uses the receiver's own port.
+* gpsfeed sets `TIOCEXCL` on the receiver's port, so another program run as an ordinary user that opens it gets "Device or resource busy"
+  (as with gpsd); gpsctl's own check for another process holding the port can only see other users' processes when run as root.
 * Only read-only requests get through: UBX polls (NAV, MON, TIM and CFG requests, which change nothing).  Anything else
   (a setting, a save, a reset, a baud rate change) is refused with a NAK, so `gpsctl -p /run/gpsfeed.tty --save_config` says
   `Received a NAK (gpsfeed query port: only polls are allowed (refused 06-09))`.  Bytes that are not a valid UBX message are dropped.

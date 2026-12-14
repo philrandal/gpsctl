@@ -37,6 +37,7 @@
 #include <poll.h>
 #include <getopt.h>
 #include <termios.h>
+#include <sys/ioctl.h>
 #include <grp.h>
 #include <sys/stat.h>
 #include "gpsctl_ver.h"
@@ -590,6 +591,7 @@ static void queryClientBytes( int fd, bool portOk, const uint8_t *buf, ssize_t n
 static int openPort( const char *port, int baud ) {
     int fd = open( port, O_RDWR | O_NOCTTY | O_CLOEXEC );
     if( fd < 0 ) return -1;
+    ioctl( fd, TIOCEXCL );      // exclusive: other opens by non-root users fail with EBUSY, as gpsd's would (root is caught by gpsctl's /proc check)
     slReturn r = setTermOptions( fd, baud, 8, 1, false, false );
     if( isErrorReturn( r ) ) { close( fd ); return -1; }
     return fd;

@@ -54,6 +54,7 @@
 #include <getopt.h>
 #include <string.h>
 #include <fcntl.h>
+#include <errno.h>
 #include <unistd.h>
 #include <math.h>
 #include <sys/stat.h>
@@ -952,34 +953,66 @@ static slReturn parseCount(void* ptrArg, int intArg, const optionDef_slOptions* 
 #undef CD
 
 
-// A running gpsfeed owns the receiver's port, so a query would fight it for the bytes.  gpsfeed can offer a query port
-// instead ([gpsfeed] query port in gpsctl.conf: a pseudo-terminal that passes only read-only UBX polls to the receiver).
-// When the command line is a query and nothing else, and no port was named with -p, use that port if it is there.
-// Anything else (a setting, a reset, -a, an explicit -p) goes to the receiver's own port as always, so ublox-init at
-// boot, before gpsfeed starts, is unchanged.  A stale symlink left by a crashed gpsfeed is caught when the open fails
-// (see actionSetup); the checks here make sure that what it points at is a pty made by root, not some other device.
-static void chooseFeedPort(clientData_slOptions* cd, const state_slOptions* state) {
+// A running gpsfeed owns the receiver's port, so anything that touches the port would fight it for the bytes (and could
+// confuse it).  gpsfeed can offer a query port instead ([gpsfeed] query port in gpsctl.conf: a pseudo-terminal that passes
+// only read-only UBX polls to the receiver).  When no port was named with -p and that port is there and usable, gpsctl
+// uses it and nothing else: -Q and --check_timing go through it, the baud options (-a -b -B -M -X -s) are ignored with a
+// warning, and every action that changes the receiver or reads its stream is refused, naming the way out (stop gpsfeed,
+// or give -p).  An explicit -p goes to that port as always, and so does ublox-init at boot, before gpsfeed starts and
+// before its port exists.  A stale symlink left by a crashed gpsfeed is not usable (the pty is gone), and an open that
+// fails later falls back to the receiver's own port (see actionSetup).  The checks make sure that what the link points
+// at is a pty made by root, not some other device.
+static slReturn chooseFeedPort(clientData_slOptions* cd, const state_slOptions* state) {
 
-    if (!hasShortOption_slOptions('Q', state) || hasShortOption_slOptions('p', state))
-        return;
-    static const char shortActions[] = "eabBns";
-    for (const char* c = shortActions; *c; c++)
-        if (hasShortOption_slOptions(*c, state)) return;
-    static const char* longActions[] = { "save_config", "reset", "factory_reset", "check_timing", "configure_for_timing",
-                                         "galileo", "satellites" };
-    for (size_t i = 0; i < ARRAY_SIZE(longActions); i++)
-        if (hasLongOption_slOptions(longActions[i], state)) return;
+    if (hasShortOption_slOptions('p', state))
+        return makeOkReturn();
 
     const char* path = iniparser_getstring(gpsctlConf, "gpsfeed:query port", NULL);
-    if (path == NULL || *path == '\0') return;
+    if (path == NULL || *path == '\0') return makeOkReturn();
     char* resolved = realpath(path, NULL);
-    if (resolved == NULL) return;
+    if (resolved == NULL) return makeOkReturn();
     struct stat st;
     bool ok = strncmp(resolved, "/dev/pts/", 9) == 0 && stat(resolved, &st) == 0 && S_ISCHR(st.st_mode) && st.st_uid == 0;
     free(resolved);
-    if (!ok) return;
+    if (!ok) return makeOkReturn();
+    if (access(path, R_OK | W_OK) != 0) {
+        fprintf(stderr, "Note: gpsfeed's query port \"%s\" could not be used (%s); using the receiver's own port\n",
+                path, strerror(errno));
+        return makeOkReturn();
+    }
+
+    // the query port is usable: see what was asked for...
+    bool query = hasShortOption_slOptions('Q', state) || hasLongOption_slOptions("check_timing", state);
+    static const char shortRefused[] = "en";
+    static const char* longRefused[] = { "save_config", "reset", "factory_reset", "configure_for_timing", "galileo",
+                                         "satellites" };
+    for (const char* c = shortRefused; *c; c++)
+        if (hasShortOption_slOptions(*c, state))
+            return makeErrorFmtMsgReturn(ERR_ROOT, "gpsfeed is running and owns the receiver's port, so -%c is not possible "
+                                         "(only -Q and --check_timing are, through its query port); stop gpsfeed first "
+                                         "(sudo systemctl stop gpsfeed), or give -p with the receiver's own port", *c);
+    for (size_t i = 0; i < ARRAY_SIZE(longRefused); i++)
+        if (hasLongOption_slOptions(longRefused[i], state))
+            return makeErrorFmtMsgReturn(ERR_ROOT, "gpsfeed is running and owns the receiver's port, so --%s is not possible "
+                                         "(only -Q and --check_timing are, through its query port); stop gpsfeed first "
+                                         "(sudo systemctl stop gpsfeed), or give -p with the receiver's own port", longRefused[i]);
+    static const char baudOpts[] = "abBMXs";
+    if (!query) {
+        // nothing to ask the query port, so a baud option on its own has nothing left to do: say so, rather than
+        // silently going to the receiver's own port...
+        for (const char* c = baudOpts; *c; c++)
+            if (hasShortOption_slOptions(*c, state))
+                return makeErrorFmtMsgReturn(ERR_ROOT, "gpsfeed is running and owns the receiver's port, so -%c is not possible "
+                                             "(only -Q and --check_timing are, through its query port); stop gpsfeed first "
+                                             "(sudo systemctl stop gpsfeed), or give -p with the receiver's own port", *c);
+        return makeOkReturn();
+    }
+    for (const char* c = baudOpts; *c; c++)
+        if (hasShortOption_slOptions(*c, state))
+            fprintf(stderr, "Warning: -%c is ignored, as gpsfeed's query port is used (the receiver's port is gpsfeed's)\n", *c);
     cd->port = path;
     cd->feedPort = true;
+    return makeOkReturn();
 }
 
 
@@ -992,8 +1025,7 @@ static slReturn  constrainNoExtras(const optionDef_slOptions* defs, const psloCo
     if (extra != NULL)
         return makeErrorFmtMsgReturn(ERR_ROOT, "unexpected command-line argument \"%s\"", extra);
 
-    chooseFeedPort(config->clientData, state);
-    return makeOkReturn();
+    return chooseFeedPort(config->clientData, state);
 }
 
 
@@ -1107,6 +1139,7 @@ static int expectedBaud(const clientData_slOptions* cd) {
 
 // Autobaud action function, which infers the GPS baud rate by trying to synchronize at various baud rates.
 static slReturn actionAutoBaud(const optionDef_slOptions* defs, const psloConfig* config) {
+    if (((clientData_slOptions*) config->clientData)->feedPort) return makeOkReturn();   // gpsfeed's port: no baud rate
 
     // first we figure out what synchronization type we're going to use...
     baudRateSynchronizer* synchronizer;
@@ -1241,6 +1274,7 @@ static slReturn actionAutoBaud(const optionDef_slOptions* defs, const psloConfig
 
 // Baud action function, which sets the host's port to the specified baud rate.
 static slReturn actionBaud(const optionDef_slOptions* defs, const psloConfig* config) {
+    if (((clientData_slOptions*) config->clientData)->feedPort) return makeOkReturn();   // gpsfeed's port: no baud rate
 
     clientData_slOptions* cd = config->clientData;
     if (V2) printf("Setting baud rate to %d...\n", cd->baud);
@@ -1291,6 +1325,7 @@ static slReturn changeBaudTo(clientData_slOptions* cd, int rate) {
 
 // New baud rate action function, which changes both the U-Blox GPS baud rate and the host baud rate.
 static slReturn actionNewBaud(const optionDef_slOptions* defs, const psloConfig* config) {
+    if (((clientData_slOptions*) config->clientData)->feedPort) return makeOkReturn();   // gpsfeed's port: no baud rate
 
     clientData_slOptions* cd = config->clientData;
     slReturn resp = changeBaudTo(cd, cd->newbaud);
@@ -1307,6 +1342,7 @@ static slReturn actionNewBaud(const optionDef_slOptions* defs, const psloConfig*
 
 // Sync action function, which synchronizes serial port receiver with the data stream using the configured method.
 static slReturn actionSync(const optionDef_slOptions* defs, const psloConfig* config) {
+    if (((clientData_slOptions*) config->clientData)->feedPort) return makeOkReturn();   // gpsfeed's port: no baud rate
 
     clientData_slOptions* cd = config->clientData;
     slReturn ssResp = syncSerial(cd->syncMethod, cd);
@@ -1824,8 +1860,8 @@ static optionDef_slOptions* getOptionDefs(clientData_slOptions* clientData) {
             NULL,                                                               // constrainer
             NULL,                                                               // action
             "device",                                                           // argument name
-            "specify the port device (default is '/dev/serial0', or [gpsctl] port in gpsctl.conf); a command line that is only -Q "
-            "uses gpsfeed's query port ([gpsfeed] query port) instead, when gpsfeed is running, unless -p is given"
+            "specify the port device (default is '/dev/serial0', or [gpsctl] port in gpsctl.conf); while gpsfeed is running, its query "
+            "port ([gpsfeed] query port) is used instead, for -Q and --check_timing only, unless -p is given"
     };
 
     optionDef_slOptions autobaudDef = {
