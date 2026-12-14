@@ -1,4 +1,7 @@
 Unreleased - Phil Randal and Claude
+    BREAKING: the --galileo option is removed.  It was an exact alias of --satellites (the same code ran for both), and
+        --satellites is itself the first step of --configure_for_timing.  Use --satellites.  A script that still passes
+        --galileo now gets "unrecognized option".  The owner will make the next release 3.0.0 because of this.
     gpsfeed (prototype): a query port.  [gpsfeed] query port in gpsctl.conf (or -q PATH) makes a pseudo-terminal that
         passes only read-only UBX polls from a client to the receiver and copies the receiver's output back; anything else
         is refused with a NAK, preceded by a UBX-INF-NOTICE that says why.  [gpsfeed] query group (default: the group of the

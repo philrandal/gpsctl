@@ -984,7 +984,7 @@ static slReturn chooseFeedPort(clientData_slOptions* cd, const state_slOptions* 
     // the query port is usable: see what was asked for...
     bool query = hasShortOption_slOptions('Q', state) || hasLongOption_slOptions("check_timing", state);
     static const char shortRefused[] = "en";
-    static const char* longRefused[] = { "save_config", "reset", "factory_reset", "configure_for_timing", "galileo",
+    static const char* longRefused[] = { "save_config", "reset", "factory_reset", "configure_for_timing",
                                          "satellites" };
     for (const char* c = shortRefused; *c; c++)
         if (hasShortOption_slOptions(*c, state))
@@ -2025,15 +2025,6 @@ static optionDef_slOptions* getOptionDefs(clientData_slOptions* clientData) {
             "configure the GPS for maximum timing precision"
     };
 
-   optionDef_slOptions configureForGalileoDef = {
-            1, "galileo", 0, argNone,                                           // max, long, short, arg
-            NULL, NULL, 0,                                                      // parser, ptrArg, intArg
-            NULL,                                                               // constrainer
-            actionConfigSatellites,                                             // action
-            NULL,                                                               // argument name
-            "configure the GPS for Galileo Satellites"
-    };
-
    optionDef_slOptions configureSatellitesDef = {
             1, "satellites", 0, argNone,                                        // max, long, short, arg
             NULL, NULL, 0,                                                      // parser, ptrArg, intArg
@@ -2062,7 +2053,6 @@ static optionDef_slOptions* getOptionDefs(clientData_slOptions* clientData) {
             newbaudDef,
             nmeaDef,
             queryOptionDef,
-            configureForGalileoDef,
             configureSatellitesDef,
             configureForTimingDef,
             checkTimingDef,
