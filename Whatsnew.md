@@ -26,7 +26,7 @@ This covers everything after v1.22 (2026-10-27): releases 1.23 to 2.5.0, plus th
   - It finds the receiver's rate with `-a` and has a systemd unit.
   - It has not been tried through a real leap second or a real port unplug.
 - **gpsfeed query port (unreleased, prototype).** `gpsctl -Q` works while gpsfeed holds the port, through a pty that passes only read-only polls. gpsctl uses it automatically when no `-p` is given.
-  - It allows only `-Q` and `--check_timing`.
+  - It allows only `-Q`, `-e` (echo, which only reads) and `--check_timing`.
   - It ignores baud options with a warning and refuses anything that changes the receiver.
   - gpsfeed now holds the port exclusively, so non-root programs get "Device or resource busy".
   - gpsfeed shows the reason after a NAK. Reset commands now report a refusal instead of a false success.

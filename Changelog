@@ -7,8 +7,8 @@ Unreleased - Phil Randal and Claude
         is refused with a NAK, preceded by a UBX-INF-NOTICE that says why.  [gpsfeed] query group (default: the group of the
         receiver's port) sets who may open it, mode 0660.  gpsctl -Q, when it is the whole command line and -p is not
         given, uses the query port automatically while gpsfeed runs, and falls back to the receiver's port, with a note on
-        stderr, if it cannot be opened.  When it is used, gpsctl touches nothing else: -Q and --check_timing only; -a -b -B -M
-        -X -s are ignored with a warning (refused if alone); -e -n --save_config --reset --factory_reset
+        stderr, if it cannot be opened.  When it is used, gpsctl touches nothing else: -Q, -e (echo, which only reads) and --check_timing only; -a -b -B -M
+        -X -s are ignored with a warning (refused if alone); -n --save_config --reset --factory_reset
         --configure_for_timing --satellites are refused, naming how to stop gpsfeed or give -p.  gpsfeed sets
         TIOCEXCL on the receiver's port, so a non-root open fails with "Device or resource busy" (gpsctl's /proc check cannot
         see other users' processes when it runs unprivileged).  gpsctl shows gpsfeed's reason after "Received a NAK".  --reset, --factory_reset and

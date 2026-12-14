@@ -301,8 +301,8 @@ there, and `gpsctl -Q` uses it:
     gpsctl -vv -Q config    # -vv says "Using gpsfeed's query port ..."
 
 * When no `-p` is given and the query port exists and can be opened, `gpsctl` uses it and never touches the receiver's own port:
-  `-Q` and `--check_timing` go through it; the baud options (`-a -b -B -M -X -s`) are ignored with a warning when a query goes
-  with them (alone they are refused); and everything that would change the receiver or read its stream (`-e -n --save_config
+  `-Q`, `-e` (echo, which only reads) and `--check_timing` go through it; the baud options (`-a -b -B -M -X -s`) are ignored with a warning when a query goes
+  with them (alone they are refused); and everything that would change the receiver (`-n --save_config
   --reset --factory_reset --configure_for_timing --satellites`) is refused, with a message that says to stop gpsfeed
   (`sudo systemctl stop gpsfeed`) or to give `-p /dev/ttyAMA0`.  An explicit `-p` goes to that port as always, so `ublox-init` at boot,
   before gpsfeed has started and before its port exists, is unchanged.  If the query port cannot be opened (a stale link left by a

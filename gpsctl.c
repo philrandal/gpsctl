@@ -956,7 +956,7 @@ static slReturn parseCount(void* ptrArg, int intArg, const optionDef_slOptions* 
 // A running gpsfeed owns the receiver's port, so anything that touches the port would fight it for the bytes (and could
 // confuse it).  gpsfeed can offer a query port instead ([gpsfeed] query port in gpsctl.conf: a pseudo-terminal that passes
 // only read-only UBX polls to the receiver).  When no port was named with -p and that port is there and usable, gpsctl
-// uses it and nothing else: -Q and --check_timing go through it, the baud options (-a -b -B -M -X -s) are ignored with a
+// uses it and nothing else: -Q, -e (which only reads) and --check_timing go through it, the baud options (-a -b -B -M -X -s) are ignored with a
 // warning, and every action that changes the receiver or reads its stream is refused, naming the way out (stop gpsfeed,
 // or give -p).  An explicit -p goes to that port as always, and so does ublox-init at boot, before gpsfeed starts and
 // before its port exists.  A stale symlink left by a crashed gpsfeed is not usable (the pty is gone), and an open that
@@ -982,19 +982,20 @@ static slReturn chooseFeedPort(clientData_slOptions* cd, const state_slOptions* 
     }
 
     // the query port is usable: see what was asked for...
-    bool query = hasShortOption_slOptions('Q', state) || hasLongOption_slOptions("check_timing", state);
-    static const char shortRefused[] = "en";
+    bool query = hasShortOption_slOptions('Q', state) || hasShortOption_slOptions('e', state)
+                 || hasLongOption_slOptions("check_timing", state);
+    static const char shortRefused[] = "n";
     static const char* longRefused[] = { "save_config", "reset", "factory_reset", "configure_for_timing",
                                          "satellites" };
     for (const char* c = shortRefused; *c; c++)
         if (hasShortOption_slOptions(*c, state))
             return makeErrorFmtMsgReturn(ERR_ROOT, "gpsfeed is running and owns the receiver's port, so -%c is not possible "
-                                         "(only -Q and --check_timing are, through its query port); stop gpsfeed first "
+                                         "(only -Q, -e and --check_timing are, through its query port); stop gpsfeed first "
                                          "(sudo systemctl stop gpsfeed), or give -p with the receiver's own port", *c);
     for (size_t i = 0; i < ARRAY_SIZE(longRefused); i++)
         if (hasLongOption_slOptions(longRefused[i], state))
             return makeErrorFmtMsgReturn(ERR_ROOT, "gpsfeed is running and owns the receiver's port, so --%s is not possible "
-                                         "(only -Q and --check_timing are, through its query port); stop gpsfeed first "
+                                         "(only -Q, -e and --check_timing are, through its query port); stop gpsfeed first "
                                          "(sudo systemctl stop gpsfeed), or give -p with the receiver's own port", longRefused[i]);
     static const char baudOpts[] = "abBMXs";
     if (!query) {
@@ -1003,7 +1004,7 @@ static slReturn chooseFeedPort(clientData_slOptions* cd, const state_slOptions* 
         for (const char* c = baudOpts; *c; c++)
             if (hasShortOption_slOptions(*c, state))
                 return makeErrorFmtMsgReturn(ERR_ROOT, "gpsfeed is running and owns the receiver's port, so -%c is not possible "
-                                             "(only -Q and --check_timing are, through its query port); stop gpsfeed first "
+                                             "(only -Q, -e and --check_timing are, through its query port); stop gpsfeed first "
                                              "(sudo systemctl stop gpsfeed), or give -p with the receiver's own port", *c);
         return makeOkReturn();
     }
@@ -1861,7 +1862,7 @@ static optionDef_slOptions* getOptionDefs(clientData_slOptions* clientData) {
             NULL,                                                               // action
             "device",                                                           // argument name
             "specify the port device (default is '/dev/serial0', or [gpsctl] port in gpsctl.conf); while gpsfeed is running, its query "
-            "port ([gpsfeed] query port) is used instead, for -Q and --check_timing only, unless -p is given"
+            "port ([gpsfeed] query port) is used instead, for -Q, -e and --check_timing only, unless -p is given"
     };
 
     optionDef_slOptions autobaudDef = {
