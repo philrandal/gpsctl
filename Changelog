@@ -1,4 +1,8 @@
 Unreleased - Phil Randal and Claude
+    gpsfeed with source = ubx leaves the receiver's NAV-PVT setting as it found it: it polls NAV-PVT's rate (CFG-MSG) on its port
+        before enabling it, and on a clean exit (SIGTERM, SIGINT) puts it back (off if it was off, the old rate if it was on at
+        another rate, nothing if it was already once a second).  A receiver that does not answer the poll is left with NAV-PVT on.
+        Before, a gpsctl --save_config run while gpsfeed was running would have saved NAV-PVT as on.
     -e, --echo no longer shows UBX frames.  The receiver's output can hold binary UBX frames (NAV-PVT, which gpsfeed asks for with
         source = ubx, or any message enabled in the receiver), which appeared as garbage between the NMEA lines.  A frame is held
         back until its checksum is right and then left out; bytes that are not a good frame are shown as before.  A frame that

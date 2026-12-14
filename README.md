@@ -263,6 +263,13 @@ and, apart from the port, uses a new section:
   no search.  gpsfeed then follows the receiver to the rate it found and does not set it back: that is `ublox-init`'s job at
   the next boot.  Without `-a`, garbled data is reported once ("wrong baud rate? (see -a)"), and its own requests (the
   leap poll, the NAV-PVT request) are not sent while the data is garbled.
+* With `source = ubx`, gpsfeed leaves the receiver's NAV-PVT setting as it found it.  Before it enables NAV-PVT it asks the
+  receiver for the message's rate on the port it uses (UART1; USB for a `ttyACM` device), and on a clean exit (SIGTERM or
+  SIGINT, so `systemctl stop gpsfeed`) it puts the rate back: off if it was off, the old rate if it was on at another
+  rate, nothing if it was already once a second.  If the receiver does not answer the question, gpsfeed enables NAV-PVT
+  anyway and leaves it on at exit.  The setting is only held in the receiver's RAM, but a `gpsctl --save_config` run while
+  gpsfeed was running would otherwise have saved it.  After `kill -9`, a crash or a lost port nothing is put back (a
+  receiver reset clears it).  `-v` says what it found and what it did.
 * Nothing is sent without a valid fix.  If no sample has been sent for 10 s, it says so once (for example when RMC
   has been turned off in `gpsctl.conf`; ZDA is optional).  If the port hangs up it is reopened every 2 s.  If chrony is restarted it
   reports that sending failed, once, and carries on when the socket is back.

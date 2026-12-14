@@ -29,6 +29,7 @@ This covers everything after v1.22 (2026-10-27): releases 1.23 to 2.5.0, plus th
   - It allows only `-Q`, `-e` (echo, which only reads) and `--check_timing`.
   - It ignores baud options with a warning and refuses anything that changes the receiver.
   - gpsfeed now holds the port exclusively, so non-root programs get "Device or resource busy".
+  - With `source = ubx`, gpsfeed puts the receiver's NAV-PVT setting back as it found it when it exits cleanly.
   - gpsfeed shows the reason after a NAK. Reset commands now report a refusal instead of a false success.
 - **Other:**
   - `-V` prints build date, architecture and compiler (2.2.2).

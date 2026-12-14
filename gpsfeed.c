@@ -273,6 +273,13 @@ typedef struct {
     int leap;                 // 0, 1 or 2, from the last NAV-TIMELS
     double leapUntil;         // monotonic time after which that answer is too old to use
     ubxParser ubx;
+    // NAV-PVT, source = ubx: the receiver is left as it was found.  Before enabling it, the message's rate is polled (CFG-MSG);
+    // if it was off it is switched off again on a clean exit.  If the poll gets no answer, nothing is switched off.
+    int pvtState;             // 0 not asked yet, 1 asked and waiting for the answer, 2 known (or given up on)
+    double pvtAskedAt;        // monotonic time of the CFG-MSG poll
+    int pvtPort;              // index of our port in the CFG-MSG answer: 1 for UART1 (the default), 3 for USB
+    int pvtOrig;              // the rate the answer gave for our port (0 off), or -1 if not known
+    bool pvtEnabled;          // we have sent the enable
 } feed;
 
 static void feedReset( feed *s ) {      // after (re)opening the port
@@ -371,12 +378,38 @@ static void handlePvt( feed *s, const uint8_t *pl, const struct timeval *arrival
 
 // Asks the receiver to send NAV-PVT every second on the port we are using (the 3-byte CFG-MSG form applies to the
 // current port only).  Sent again every 30 s, so a receiver reset does not leave us without data.
-static void sendPvtEnable( int fd ) {
-    uint8_t f[11] = { 0xB5, 0x62, 0x06, 0x01, 0x03, 0x00, 0x01, 0x07, 0x01, 0, 0 };
+// Sets NAV-PVT's rate on the port we are using (0 off, 1 every solution).
+static void sendPvtRate( int fd, uint8_t rate ) {
+    uint8_t f[11] = { 0xB5, 0x62, 0x06, 0x01, 0x03, 0x00, 0x01, 0x07, rate, 0, 0 };
     uint8_t a = 0, b = 0;
     for( int i = 2; i < 9; i++ ) { a += f[i]; b += a; }
     f[9] = a; f[10] = b;
     if( write( fd, f, sizeof f ) < 0 && verbose > 1 ) fprintf( stderr, "gpsfeed: enable write failed: %s\n", strerror( errno ) );
+}
+
+// Asks for NAV-PVT's rate on every port (CFG-MSG poll, 2 bytes: class 0x01, id 0x07).
+static void sendPvtRatePoll( int fd ) {
+    uint8_t f[10] = { 0xB5, 0x62, 0x06, 0x01, 0x02, 0x00, 0x01, 0x07, 0, 0 };
+    uint8_t a = 0, b = 0;
+    for( int i = 2; i < 8; i++ ) { a += f[i]; b += a; }
+    f[8] = a; f[9] = b;
+    if( write( fd, f, sizeof f ) < 0 && verbose > 1 ) fprintf( stderr, "gpsfeed: poll write failed: %s\n", strerror( errno ) );
+}
+
+// On a clean exit: if NAV-PVT was off when we came and we switched it on, switch it off again, so the receiver is left as
+// it was found (an unsaved setting, but a later gpsctl --save_config would otherwise save it as on).
+static void restorePvt( int fd, const feed *s ) {
+    if( !s->useUbx || !s->pvtEnabled || s->pvtState != 2 ) return;
+    if( s->pvtOrig < 0 || s->pvtOrig == 1 ) {      // not known, or what we set anyway
+        if( verbose ) fprintf( stderr, "gpsfeed: leaving UBX-NAV-PVT as it is\n" );
+        return;
+    }
+    sendPvtRate( fd, (uint8_t) s->pvtOrig );
+    tcdrain( fd );
+    if( verbose ) {
+        if( s->pvtOrig == 0 ) fprintf( stderr, "gpsfeed: UBX-NAV-PVT switched off again\n" );
+        else fprintf( stderr, "gpsfeed: UBX-NAV-PVT set back to its rate of %d\n", s->pvtOrig );
+    }
 }
 
 // Said once when nothing has been sent for 10 s although the port is open: the usual cause is a receiver that is not
@@ -405,6 +438,16 @@ static void handleBytes( feed *s, const uint8_t *buf, ssize_t n, const struct ti
         if( s->ubx.state != U_IDLE ) {                     // inside a UBX frame: these bytes are not NMEA
             if( ubxFeed( &s->ubx, c ) ) {
                 markValid( s );
+                if( s->ubx.cls == 0x06 && s->ubx.id == 0x01 && s->ubx.len == 8 && s->pvtState == 1
+                    && s->ubx.payload[0] == 0x01 && s->ubx.payload[1] == 0x07 ) {
+                    s->pvtOrig = s->ubx.payload[2 + s->pvtPort];
+                    s->pvtState = 2;
+                    if( verbose ) {
+                        if( s->pvtOrig == 0 ) fprintf( stderr, "gpsfeed: UBX-NAV-PVT was off (it will be switched off again on exit)\n" );
+                        else fprintf( stderr, "gpsfeed: UBX-NAV-PVT was already on (rate %d; it will be left as it was)\n", s->pvtOrig );
+                    }
+                    continue;
+                }
                 if( s->ubx.cls != 0x01 ) continue;
                 if( s->ubx.id == 0x26 ) {
                     int l = leapFromTimels( s->ubx.payload, s->ubx.len );
@@ -694,6 +737,7 @@ int main( int argc, char **argv ) {
         }
         feedReset( &s );
         s.baud = curBaud;
+        s.pvtPort = strstr( port, "ACM" ) ? 3 : 1;
         double nextPoll = 0, nextSweep = 0;
 
         while( !stopping ) {
@@ -715,9 +759,23 @@ int main( int argc, char **argv ) {
             }
             // requests are never sent while the data is garbled: at a wrong rate they only make frame errors
             if( now_mono() >= nextPoll && !garbled( &s ) ) {
-                if( s.leapEnabled ) sendTimelsPoll( fd );
-                if( s.useUbx ) sendPvtEnable( fd );
-                nextPoll = now_mono() + 30;
+                bool waiting = false;                               // the NAV-PVT rate answer is still awaited: ask nothing else yet
+                if( s.useUbx ) {
+                    if( s.pvtState == 0 ) {                          // first: what is the rate now?
+                        sendPvtRatePoll( fd );
+                        s.pvtState = 1;
+                        s.pvtAskedAt = now_mono();
+                    }
+                    if( s.pvtState == 1 && now_mono() - s.pvtAskedAt >= 1.5 ) {     // no answer: enable, but do not switch off later
+                        if( verbose ) fprintf( stderr, "gpsfeed: no answer to the UBX-NAV-PVT rate poll; it will be left on at exit\n" );
+                        s.pvtOrig = -1;
+                        s.pvtState = 2;
+                    }
+                    if( s.pvtState == 2 ) { sendPvtRate( fd, 1 ); s.pvtEnabled = true; nextPoll = now_mono() + 30; }
+                    else { waiting = true; nextPoll = now_mono() + 0.25; }
+                } else
+                    nextPoll = now_mono() + 30;
+                if( s.leapEnabled && !waiting ) sendTimelsPoll( fd );
             }
 
             checkSilence( &s );
@@ -746,6 +804,7 @@ int main( int argc, char **argv ) {
             if( qMaster >= 0 ) { ssize_t w = write( qMaster, buf, (size_t) n ); (void) w; }   // copy for the client, if any
             handleBytes( &s, buf, n, &arrival );
         }
+        if( stopping ) restorePvt( fd, &s );
         close( fd );
         if( !stopping ) {
             fprintf( stderr, "gpsfeed: lost %s, reopening\n", port );
