@@ -1623,10 +1623,51 @@ static slReturn actionConfigSatellites(const optionDef_slOptions* defs, const ps
 }
 
 // Echo action function, which echoes NMEA data to stdout for a configurable period of time.
+// The receiver's output can hold UBX frames (NAV-PVT, which gpsfeed asks for, or anything enabled in it), which are
+// binary, so they are left out of the echo.  A frame is held back until it is complete and its checksum is right; bytes
+// that turn out not to be a frame (no 0x62 after the 0xB5, a length over ECHO_UBX_MAX, a bad checksum) are printed as
+// they came.  A frame cut short by the end of the echo is dropped.
+#define ECHO_UBX_MAX 1024
+typedef struct { unsigned char hold[ECHO_UBX_MAX + 8]; size_t n; } echoState;
+
+static void echoFlush(echoState* e) {
+    for (size_t i = 0; i < e->n; i++) printf("%c", e->hold[i]);
+    e->n = 0;
+}
+
+static void echoByte(echoState* e, unsigned char c) {
+    if (e->n == 0) {
+        if (c == 0xB5) e->hold[e->n++] = c;
+        else printf("%c", c);
+        return;
+    }
+    if (e->n == 1 && c != 0x62) {               // not a frame start after all; c may start another
+        echoFlush(e);
+        echoByte(e, c);
+        return;
+    }
+    e->hold[e->n++] = c;
+    if (e->n == 6) {
+        size_t len = e->hold[4] | ((size_t) e->hold[5] << 8);
+        if (len > ECHO_UBX_MAX) echoFlush(e);
+        return;
+    }
+    if (e->n >= 8) {
+        size_t len = e->hold[4] | ((size_t) e->hold[5] << 8);
+        if (e->n == len + 8) {
+            unsigned char a = 0, b = 0;
+            for (size_t i = 2; i < e->n - 2; i++) { a += e->hold[i]; b += a; }
+            if (a == e->hold[e->n - 2] && b == e->hold[e->n - 1]) e->n = 0;   // a good frame: drop it
+            else echoFlush(e);
+        }
+    }
+}
+
 static slReturn  actionEcho(const optionDef_slOptions* defs, const psloConfig* config) {
 
     if (V2) printf("Starting echo...\n");
     clientData_slOptions* cd = config->clientData;
+    echoState echo = { .n = 0 };
 
     // make sure NMEA data is enabled before we try to echo it (best effort)...
     applyNMEASettingBestEffort(cd);
@@ -1645,7 +1686,7 @@ static slReturn  actionEcho(const optionDef_slOptions* defs, const psloConfig* c
         }
         int c = getReturnInfoChar(rscResp);
         freeReturn(rscResp);
-        if (c >= 0) printf("%c", c);
+        if (c >= 0) echoByte(&echo, (unsigned char) c);
 
         // stdout is only line-buffered on a terminal; redirected to a pipe or a file it is block-buffered, and an echo
         // that runs for a long time (or forever) would show nothing until the buffer filled up or the program exited,

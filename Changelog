@@ -1,4 +1,8 @@
 Unreleased - Phil Randal and Claude
+    -e, --echo no longer shows UBX frames.  The receiver's output can hold binary UBX frames (NAV-PVT, which gpsfeed asks for with
+        source = ubx, or any message enabled in the receiver), which appeared as garbage between the NMEA lines.  A frame is held
+        back until its checksum is right and then left out; bytes that are not a good frame are shown as before.  A frame that
+        was already half sent when the echo began can still show its tail once.  -e is allowed through gpsfeed's query port.
     BREAKING: the --galileo option is removed.  It was an exact alias of --satellites (the same code ran for both), and
         --satellites is itself the first step of --configure_for_timing.  Use --satellites.  A script that still passes
         --galileo now gets "unrecognized option".  The owner will make the next release 3.0.0 because of this.

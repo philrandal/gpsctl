@@ -38,7 +38,7 @@ This covers everything after v1.22 (2026-10-27): releases 1.23 to 2.5.0, plus th
   - gpsctl retries up to three times at boot (1.33).
 
 ## Fixes you might notice
-- **Correct output:** NMEA 4.11 is displayed and sent correctly (1.42). Negative `--echo` seconds are rejected and `fixedAltVarM2` is decoded as signed (2.00).
+- **Correct output:** `-e` no longer shows binary UBX frames between the NMEA lines (unreleased). NMEA 4.11 is displayed and sent correctly (1.42). Negative `--echo` seconds are rejected and `fixedAltVarM2` is decoded as signed (2.00).
 - **Configuration and timing:**
   - Out-of-range config values are range-checked instead of wrapping.
   - The GNSS configuration is sent only if it changes something.
