@@ -1,4 +1,4 @@
-<h1 align="center"><b>gpsctl 3.0.0</b></h1>
+<h1 align="center"><b>gpsctl 3.0.1</b></h1>
 
 ## What is gpsctl?
 *gpsctl* is a utility program written for Raspberry Pi computers using a U-Blox GPS board.  The
@@ -612,7 +612,7 @@ fixes only.  Earlier releases (up to 2.00) used two-part numbers; 2.00 correspon
 
 `gpsctl -V` (or `--version`) also says when and for what the program was built, which helps when reporting a problem:
 
-    gpsctl version 2.5.0
+    gpsctl version 3.0.1
     built 2026-12-15 08:31:01 UTC
     architecture aarch64, 64-bit, little-endian
     compiler gcc 14.2.0    
