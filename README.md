@@ -612,10 +612,10 @@ fixes only.  Earlier releases (up to 2.00) used two-part numbers; 2.00 correspon
 
 `gpsctl -V` (or `--version`) also says when and for what the program was built, which helps when reporting a problem:
 
-    gpsctl version 3.0.0
-    built 2026-11-30 12:41:07 UTC
+    gpsctl version 2.5.0
+    built 2026-12-15 08:31:01 UTC
     architecture aarch64, 64-bit, little-endian
-    compiler gcc 12.2.0
+    compiler gcc 14.2.0    
 
 The build time is in UTC; `build.sh` and the CMake build take it from `SOURCE_DATE_EPOCH` when that is set, so a packaged
 build is reproducible.  A plain `gcc` build, with no build system to supply a time, shows `unknown` (and can be given one
