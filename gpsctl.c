@@ -1767,7 +1767,9 @@ static slReturn actionSetup(const optionDef_slOptions* defs, const psloConfig* c
         slReturn feedResp = openSerialPort(config);
         if (isOkReturn(feedResp)) {
             freeReturn(feedResp);
-            if (cd->verbosity >= 2) printf("Using gpsfeed's query port (-p %s to use the receiver's own port)\n", cd->port);
+            if (cd->verbosity >= 2)
+                printf("Using gpsfeed's query port (-p %s to use the receiver's own port)\n",
+                       iniparser_getstring(gpsctlConf, "gpsctl:port", "/dev/serial0"));
             return makeOkReturn();
         }
         fprintf(stderr, "Note: gpsfeed's query port \"%s\" could not be used (%s); using the receiver's own port\n",
