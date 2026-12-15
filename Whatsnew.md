@@ -7,7 +7,7 @@ This covers everything after v1.22 (2026-10-27): releases 1.23 to 3.0.0 (2026-12
 - **`--galileo` is removed (3.0.0).** Use `--satellites`; they did the same thing.
 - **An `/etc/gpsctl.conf` from before 2.5.0 needs `baud rate = 115200` (2.5.0).** The units no longer pass `-B 115200`. Without the line, the receiver's rate is left alone and `-a` starts from the top.
 - **`-a`/`-s` methods must be spelled in full as `ascii`, `nmea` or `ubx` (2.2.3).** Abbreviations such as `u` no longer work.
-- **The gpsfeed settings section is now `[gpsfeed]`, not `[chrony]` (2.5.0).** It was never tagged, so only prototype users are affected.
+- **The gpsfeed settings section is now `[gpsfeed]`, not `[chrony]` (2.5.0).** It was never tagged, so only users of the unreleased code are affected.
 - **The `--test` PPS option is gone (1.42).** Use `ppstest /dev/pps0`.
 - **Stray command-line words are now an error (2.00).** The check never fired before.
 
@@ -20,12 +20,12 @@ This covers everything after v1.22 (2026-10-27): releases 1.23 to 3.0.0 (2026-12
 - **Names in `gpsctl.conf` (2.3.0).** `sync method`, `dynamic model`, `fix mode` and `utc standard` accept names as well as numbers.
 - **`--factory_reset=yes` (1.41).** Restores factory defaults, follows the receiver to 9600 baud and restarts it.
 - **Autobaud improvements:** The first pass only listens (1.42), because wrong-rate polls can disable the receiver's UART. `-X`/`--maxbaud` and the `autobaud minimum`/`maximum` settings bound the search (2.1.0). `-a -B <rate>` probes that rate first (2.2.0).
-- **`gpsfeed` (2.5.0, prototype).** A separate program that feeds chrony's SOCK refclock instead of gpsd.
+- **`gpsfeed` (2.5.0).** A separate program that feeds chrony's SOCK refclock instead of gpsd.
   - It takes time from NMEA ZDA, falling back to RMC, or from UBX NAV-PVT.
   - It sends the leap indicator and reopens the port after a hangup.
   - It finds the receiver's rate with `-a` and has a systemd unit.
   - It has not been tried through a real leap second or a real port unplug.
-- **gpsfeed query port (3.0.0, prototype).** `gpsctl -Q` works while gpsfeed holds the port, through a pty that passes only read-only polls. gpsctl uses it automatically when no `-p` is given.
+- **gpsfeed query port (3.0.0).** `gpsctl -Q` works while gpsfeed holds the port, through a pty that passes only read-only polls. gpsctl uses it automatically when no `-p` is given.
   - It allows only `-Q`, `-e` (echo, which only reads) and `--check_timing`.
   - It ignores baud options with a warning and refuses anything that changes the receiver.
   - gpsfeed now holds the port exclusively, so non-root programs get "Device or resource busy".
