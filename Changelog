@@ -1,3 +1,6 @@
+Unreleased - Phil Randal and Claude
+    gpsfeed is no longer described as a prototype (README, help text, unit file, source comments).  No behaviour change.
+
 2026-12-15 - Phil Randal and Claude - Release 3.0.0
     gpsfeed with source = ubx leaves the receiver's NAV-PVT setting as it found it: it polls NAV-PVT's rate (CFG-MSG) on its port
         before enabling it, and on a clean exit (SIGTERM, SIGINT) puts it back (off if it was off, the old rate if it was on at
@@ -10,7 +13,7 @@
     BREAKING: the --galileo option is removed.  It was an exact alias of --satellites (the same code ran for both), and
         --satellites is itself the first step of --configure_for_timing.  Use --satellites.  A script that still passes
         --galileo now gets "unrecognized option".  The owner will make the next release 3.0.0 because of this.
-    gpsfeed (prototype): a query port.  [gpsfeed] query port in gpsctl.conf (or -q PATH) makes a pseudo-terminal that
+    gpsfeed: a query port.  [gpsfeed] query port in gpsctl.conf (or -q PATH) makes a pseudo-terminal that
         passes only read-only UBX polls from a client to the receiver and copies the receiver's output back; anything else
         is refused with a NAK, preceded by a UBX-INF-NOTICE that says why.  [gpsfeed] query group (default: the group of the
         receiver's port) sets who may open it, mode 0660.  gpsctl -Q, when it is the whole command line and -p is not
@@ -32,7 +35,7 @@
         reset, and GPSCTL_TRACE=1 in /etc/default/gpsctl for a byte trace.
 
 2026-12-12 - Phil Randal and Claude - Release 2.5.0
-    gpsfeed (prototype): a separate program, built by build.sh and CMake, that feeds chrony's SOCK refclock from the
+    gpsfeed: a separate program, built by build.sh and CMake, that feeds chrony's SOCK refclock from the
         receiver in place of gpsd; chrony still reads the PPS signal itself.  Time from NMEA ZDA (RMC if no ZDA arrives for
         3 s) or, with [gpsfeed] source = ubx in gpsctl.conf, from UBX-NAV-PVT, which it asks the receiver to send once a second
         (so every NMEA sentence can be off).  It sends nothing without a valid fix, sends the leap indicator from

@@ -1,5 +1,5 @@
 //
-// gpsfeed - PROTOTYPE (not part of the build, not reviewed for release)
+// gpsfeed - feeds chrony's SOCK refclock from a u-blox receiver, in place of gpsd
 //
 // Reads NMEA from the GPS and feeds chrony's SOCK refclock directly, so gpsd is not needed.
 // chrony reads the PPS edge itself; this program only labels the second (use it with "noselect"
@@ -104,7 +104,7 @@ static void printVersion( void ) {
 
 static void printHelp( void ) {
     printf(
-"gpsfeed - feed chrony's SOCK refclock from a u-blox receiver, in place of gpsd (prototype)\n"
+"gpsfeed - feed chrony's SOCK refclock from a u-blox receiver, in place of gpsd\n"
 "\n"
 "usage: gpsfeed [options]\n"
 "\n"
@@ -817,7 +817,7 @@ int main( int argc, char **argv ) {
     return 0;
 }
 
-// Known weaknesses of this prototype (deliberately not fixed):
+// Known weaknesses (deliberately not fixed):
 //  - arrival is stamped once per read(), so a ZDA that arrives in the same chunk as other sentences gets the
 //    chunk's time, late by the other sentences' transmission time (a few ms at 115200).  Harmless for labelling
 //    a second (needs < 0.5 s) but the offset then carries that error; chrony's `offset` option absorbs the mean.

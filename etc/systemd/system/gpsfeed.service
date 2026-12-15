@@ -1,4 +1,4 @@
-# OPTIONAL, PROTOTYPE: feeds chrony's SOCK refclock straight from the receiver, in place of gpsd.  Use it instead of
+# OPTIONAL: feeds chrony's SOCK refclock straight from the receiver, in place of gpsd.  Use it instead of
 # gpsd, not with it: they would fight over the port (Conflicts= below stops gpsd when this starts).  chrony still reads
 # the PPS signal itself, so keep the PPS refclock and the "refclock SOCK ... refid GPS ... noselect" line in
 # chrony.conf unchanged.  Needs root: chrony's socket is root-only.
