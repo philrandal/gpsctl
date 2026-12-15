@@ -10,7 +10,7 @@ Conflicts=gpsd.service gpsd.socket
 
 [Service]
 # options from /etc/default/gpsctl can override FEED_PARAMS; the port, the socket, source = nmea|ubx and leap come from
-# /etc/gpsctl.conf ([gpsctl] port and baud rate, [gpsfeed] socket, source, leap); -a finds the receiver's rate if it is not at
+# /etc/gpsctl.conf ([gpsctl] port and baud rate, [gpsfeed] socket, source, leap, query port, query group); -a finds the receiver's rate if it is not at
 # "baud rate" (the rate gpsctl keeps it at)
 Environment="FEED_PARAMS=-a"
 EnvironmentFile=-/etc/default/gpsctl

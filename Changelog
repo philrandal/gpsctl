@@ -1,4 +1,27 @@
-Unreleased - Phil Randal and Claude
+2026-12-15 - Phil Randal and Claude - Release 3.0.0
+    gpsfeed with source = ubx leaves the receiver's NAV-PVT setting as it found it: it polls NAV-PVT's rate (CFG-MSG) on its port
+        before enabling it, and on a clean exit (SIGTERM, SIGINT) puts it back (off if it was off, the old rate if it was on at
+        another rate, nothing if it was already once a second).  A receiver that does not answer the poll is left with NAV-PVT on.
+        Before, a gpsctl --save_config run while gpsfeed was running would have saved NAV-PVT as on.
+    -e, --echo no longer shows UBX frames.  The receiver's output can hold binary UBX frames (NAV-PVT, which gpsfeed asks for with
+        source = ubx, or any message enabled in the receiver), which appeared as garbage between the NMEA lines.  A frame is held
+        back until its checksum is right and then left out; bytes that are not a good frame are shown as before.  A frame that
+        was already half sent when the echo began can still show its tail once.  -e is allowed through gpsfeed's query port.
+    BREAKING: the --galileo option is removed.  It was an exact alias of --satellites (the same code ran for both), and
+        --satellites is itself the first step of --configure_for_timing.  Use --satellites.  A script that still passes
+        --galileo now gets "unrecognized option".  The owner will make the next release 3.0.0 because of this.
+    gpsfeed (prototype): a query port.  [gpsfeed] query port in gpsctl.conf (or -q PATH) makes a pseudo-terminal that
+        passes only read-only UBX polls from a client to the receiver and copies the receiver's output back; anything else
+        is refused with a NAK, preceded by a UBX-INF-NOTICE that says why.  [gpsfeed] query group (default: the group of the
+        receiver's port) sets who may open it, mode 0660.  gpsctl -Q, when it is the whole command line and -p is not
+        given, uses the query port automatically while gpsfeed runs, and falls back to the receiver's port, with a note on
+        stderr, if it cannot be opened.  When it is used, gpsctl touches nothing else: -Q, -e (echo, which only reads) and --check_timing only; -a -b -B -M
+        -X -s are ignored with a warning (refused if alone); -n --save_config --reset --factory_reset
+        --configure_for_timing --satellites are refused, naming how to stop gpsfeed or give -p.  gpsfeed sets
+        TIOCEXCL on the receiver's port, so a non-root open fails with "Device or resource busy" (gpsctl's /proc check cannot
+        see other users' processes when it runs unprivileged).  gpsctl shows gpsfeed's reason after "Received a NAK".  --reset, --factory_reset and
+        the restart after a GNSS change now listen for 0.2 s for a NAK, so a refused command is an error, not a success.
+        All five queries tried on a Raspberry Pi 5 with an M8Q; the shipped gpsctl.conf gains a [gpsfeed] section.
     etc/chrony/chrony.tempcomp is a new table (36 to 59 C, 21 points), made from stress-ng runs on 1, 2 and 3 CPUs logged overnight in an
         unheated room with outdoor temperatures of about -2 C; it replaces the table that was wrong between 47 and 52 C.  The
         tempcomp line in chrony.conf stays commented out: the author's limited testing has shown no real benefit.  The README and chrony.conf now say so,

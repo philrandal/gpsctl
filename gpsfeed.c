@@ -36,6 +36,10 @@
 #include <time.h>
 #include <poll.h>
 #include <getopt.h>
+#include <termios.h>
+#include <sys/ioctl.h>
+#include <grp.h>
+#include <sys/stat.h>
 #include "gpsctl_ver.h"
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -110,14 +114,18 @@ static void printHelp( void ) {
 "  -B, --baud=RATE      serial rate of the receiver (default: \"baud rate\" in\n"
 "                       gpsctl.conf, else 115200); with -a, the first rate tried\n"
 "  -c, --config=FILE    configuration file (default /etc/gpsctl.conf)\n"
+"  -q, --query-port=PATH  make a pseudo-terminal, with a symlink at PATH, that gpsctl can use as its port to query the\n"
+"                       receiver while gpsfeed runs: gpsctl -p PATH -Q fix.  Only UBX polls (read-only requests) get\n"
+"                       through; anything else is refused.  Or [gpsfeed] query port in the configuration.  Its group is the\n"
+"                       receiver port's, or [gpsfeed] query group; mode 0660\n"
 "  -s, --socket=PATH    chrony's SOCK refclock socket (default: [gpsfeed] socket in the\n"
 "                       configuration, else /var/run/chrony.clk.ttyAMA0.sock)\n"
 "  -v, --verbose        show each sample; given twice, also the leap data and bad checksums\n"
 "  -V, --version        print the version and exit\n"
 "  -h, --help           print this help and exit\n"
 "\n"
-"The configuration file is gpsctl's: [gpsctl] port, and [gpsfeed] socket, source (nmea or ubx)\n"
-"and leap (yes or no).  Run it as root; chrony's socket is root-only.  Use it instead of gpsd,\n"
+"The configuration file is gpsctl's: [gpsctl] port, and [gpsfeed] socket, source (nmea or ubx),\n"
+"leap (yes or no), query port and query group.  Run it as root; chrony's socket is root-only.  Use it instead of gpsd,\n"
 "not with it: they would both want the port.\n" );
 }
 
@@ -265,6 +273,13 @@ typedef struct {
     int leap;                 // 0, 1 or 2, from the last NAV-TIMELS
     double leapUntil;         // monotonic time after which that answer is too old to use
     ubxParser ubx;
+    // NAV-PVT, source = ubx: the receiver is left as it was found.  Before enabling it, the message's rate is polled (CFG-MSG);
+    // if it was off it is switched off again on a clean exit.  If the poll gets no answer, nothing is switched off.
+    int pvtState;             // 0 not asked yet, 1 asked and waiting for the answer, 2 known (or given up on)
+    double pvtAskedAt;        // monotonic time of the CFG-MSG poll
+    int pvtPort;              // index of our port in the CFG-MSG answer: 1 for UART1 (the default), 3 for USB
+    int pvtOrig;              // the rate the answer gave for our port (0 off), or -1 if not known
+    bool pvtEnabled;          // we have sent the enable
 } feed;
 
 static void feedReset( feed *s ) {      // after (re)opening the port
@@ -363,12 +378,38 @@ static void handlePvt( feed *s, const uint8_t *pl, const struct timeval *arrival
 
 // Asks the receiver to send NAV-PVT every second on the port we are using (the 3-byte CFG-MSG form applies to the
 // current port only).  Sent again every 30 s, so a receiver reset does not leave us without data.
-static void sendPvtEnable( int fd ) {
-    uint8_t f[11] = { 0xB5, 0x62, 0x06, 0x01, 0x03, 0x00, 0x01, 0x07, 0x01, 0, 0 };
+// Sets NAV-PVT's rate on the port we are using (0 off, 1 every solution).
+static void sendPvtRate( int fd, uint8_t rate ) {
+    uint8_t f[11] = { 0xB5, 0x62, 0x06, 0x01, 0x03, 0x00, 0x01, 0x07, rate, 0, 0 };
     uint8_t a = 0, b = 0;
     for( int i = 2; i < 9; i++ ) { a += f[i]; b += a; }
     f[9] = a; f[10] = b;
     if( write( fd, f, sizeof f ) < 0 && verbose > 1 ) fprintf( stderr, "gpsfeed: enable write failed: %s\n", strerror( errno ) );
+}
+
+// Asks for NAV-PVT's rate on every port (CFG-MSG poll, 2 bytes: class 0x01, id 0x07).
+static void sendPvtRatePoll( int fd ) {
+    uint8_t f[10] = { 0xB5, 0x62, 0x06, 0x01, 0x02, 0x00, 0x01, 0x07, 0, 0 };
+    uint8_t a = 0, b = 0;
+    for( int i = 2; i < 8; i++ ) { a += f[i]; b += a; }
+    f[8] = a; f[9] = b;
+    if( write( fd, f, sizeof f ) < 0 && verbose > 1 ) fprintf( stderr, "gpsfeed: poll write failed: %s\n", strerror( errno ) );
+}
+
+// On a clean exit: if NAV-PVT was off when we came and we switched it on, switch it off again, so the receiver is left as
+// it was found (an unsaved setting, but a later gpsctl --save_config would otherwise save it as on).
+static void restorePvt( int fd, const feed *s ) {
+    if( !s->useUbx || !s->pvtEnabled || s->pvtState != 2 ) return;
+    if( s->pvtOrig < 0 || s->pvtOrig == 1 ) {      // not known, or what we set anyway
+        if( verbose ) fprintf( stderr, "gpsfeed: leaving UBX-NAV-PVT as it is\n" );
+        return;
+    }
+    sendPvtRate( fd, (uint8_t) s->pvtOrig );
+    tcdrain( fd );
+    if( verbose ) {
+        if( s->pvtOrig == 0 ) fprintf( stderr, "gpsfeed: UBX-NAV-PVT switched off again\n" );
+        else fprintf( stderr, "gpsfeed: UBX-NAV-PVT set back to its rate of %d\n", s->pvtOrig );
+    }
 }
 
 // Said once when nothing has been sent for 10 s although the port is open: the usual cause is a receiver that is not
@@ -397,6 +438,16 @@ static void handleBytes( feed *s, const uint8_t *buf, ssize_t n, const struct ti
         if( s->ubx.state != U_IDLE ) {                     // inside a UBX frame: these bytes are not NMEA
             if( ubxFeed( &s->ubx, c ) ) {
                 markValid( s );
+                if( s->ubx.cls == 0x06 && s->ubx.id == 0x01 && s->ubx.len == 8 && s->pvtState == 1
+                    && s->ubx.payload[0] == 0x01 && s->ubx.payload[1] == 0x07 ) {
+                    s->pvtOrig = s->ubx.payload[2 + s->pvtPort];
+                    s->pvtState = 2;
+                    if( verbose ) {
+                        if( s->pvtOrig == 0 ) fprintf( stderr, "gpsfeed: UBX-NAV-PVT was off (it will be switched off again on exit)\n" );
+                        else fprintf( stderr, "gpsfeed: UBX-NAV-PVT was already on (rate %d; it will be left as it was)\n", s->pvtOrig );
+                    }
+                    continue;
+                }
                 if( s->ubx.cls != 0x01 ) continue;
                 if( s->ubx.id == 0x26 ) {
                     int l = leapFromTimels( s->ubx.payload, s->ubx.len );
@@ -490,9 +541,100 @@ static int findRate( int fd, int first, int minBaud, int maxBaud ) {
     return 0;
 }
 
+// ---- query port (-q): a pty that gpsctl can use as its port ------------------------------------------------------
+// gpsfeed owns the receiver's port, so gpsctl cannot open it.  With -q PATH gpsfeed makes a pseudo-terminal and a
+// symlink PATH to its slave side; "gpsctl -p PATH -Q fix" then talks to it as if it were the receiver.  Everything the
+// receiver sends is copied to the pty (when nobody has it open the data just falls away) and what the client writes
+// goes to the receiver only if it is a UBX *poll* (a read-only request): a set or command is refused with a UBX-ACK-NAK
+// so the client fails at once.  Anything that is not a complete, checksum-valid UBX frame is dropped.
+
+static int qMaster = -1;
+static char qSlave[128];
+static const char *qPath = NULL;
+static ubxParser qParser;
+static double qSkipUntil = 0;     // the pty reports hangup while nobody has its slave open: leave it alone until then
+
+// Who may open the pty: group-readable and writable by the group given (or, by default, the group of the receiver's own
+// port, so whoever can use /dev/ttyAMA0 can use this), because gpsfeed runs as root and a pty is otherwise root:tty 0620.
+static int openQueryPty( const char *path, const char *portPath, const char *group ) {
+    int m = posix_openpt( O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC );
+    if( m < 0 ) return -1;
+    if( grantpt( m ) < 0 || unlockpt( m ) < 0 || ptsname_r( m, qSlave, sizeof qSlave ) != 0 ) { close( m ); return -1; }
+    struct termios t;
+    if( tcgetattr( m, &t ) == 0 ) { cfmakeraw( &t ); tcsetattr( m, TCSANOW, &t ); }   // no echo of the client's own bytes
+    gid_t gid = (gid_t) -1;
+    struct stat st;
+    if( group && *group ) {
+        struct group *g = getgrnam( group );
+        if( g ) gid = g->gr_gid; else fprintf( stderr, "gpsfeed: [gpsfeed] query group \"%s\" is not a group; using the port's\n", group );
+    }
+    if( gid == (gid_t) -1 && portPath && stat( portPath, &st ) == 0 ) gid = st.st_gid;
+    if( gid != (gid_t) -1 && chown( qSlave, (uid_t) -1, gid ) == 0 ) chmod( qSlave, 0660 );
+    unlink( path );
+    if( symlink( qSlave, path ) < 0 ) { close( m ); return -1; }
+    qPath = path;
+    return m;
+}
+
+static void queryClose( void ) {
+    if( qMaster >= 0 ) { close( qMaster ); qMaster = -1; }
+    if( qPath ) { unlink( qPath ); qPath = NULL; }
+}
+
+static void ubxSendFrame( int fd, uint8_t cls, uint8_t id, const uint8_t *pl, unsigned len ) {
+    uint8_t f[8 + 128];
+    if( len > 128 ) return;
+    f[0] = 0xB5; f[1] = 0x62; f[2] = cls; f[3] = id; f[4] = (uint8_t) len; f[5] = (uint8_t) (len >> 8);
+    if( len ) memcpy( f + 6, pl, len );
+    uint8_t a = 0, b = 0;
+    for( unsigned i = 2; i < 6 + len; i++ ) { a += f[i]; b += a; }
+    f[6 + len] = a; f[7 + len] = b;
+    ssize_t w = write( fd, f, 8 + len );
+    (void) w;       // the pty is non-blocking and the port is the receiver's: a lost frame is a client timeout
+}
+
+// A poll asks the receiver for something and changes nothing.  Class 0x01 NAV, 0x0A MON, 0x0D TIM: an empty message is a
+// poll (except NAV-RESETODO, which is a command).  Class 0x06 CFG: empty, or the one-byte (PRT, INF, TP5) or two-byte
+// (MSG) forms that name what to poll.  Everything else (rate changes, resets, saves, ...) is refused.
+static bool queryAllowed( const ubxParser *p ) {
+    switch( p->cls ) {
+        case 0x01: return p->len == 0 && p->id != 0x10;
+        case 0x0A:
+        case 0x0D: return p->len == 0;
+        case 0x06:
+            if( p->len == 0 ) return true;
+            if( p->len == 1 ) return p->id == 0x00 || p->id == 0x02 || p->id == 0x31;
+            if( p->len == 2 ) return p->id == 0x01;
+            return false;
+        default: return false;
+    }
+}
+
+// Bytes the client wrote: forward the permitted polls to the receiver (fd), answer the others with a NAK on the pty.
+static void queryClientBytes( int fd, bool portOk, const uint8_t *buf, ssize_t n ) {
+    for( ssize_t i = 0; i < n; i++ ) {
+        uint8_t c = buf[i];
+        if( qParser.state == U_IDLE ) { if( c == 0xB5 ) ubxStart( &qParser ); continue; }
+        if( !ubxFeed( &qParser, c ) ) continue;
+        if( queryAllowed( &qParser ) ) {
+            if( !portOk ) { if( verbose ) fprintf( stderr, "gpsfeed: query %02x-%02x not sent: the port is not delivering valid data\n", qParser.cls, qParser.id ); continue; }
+            if( verbose > 1 ) fprintf( stderr, "gpsfeed: query %02x-%02x sent to the receiver\n", qParser.cls, qParser.id );
+            ubxSendFrame( fd, qParser.cls, qParser.id, qParser.payload, qParser.len );
+        } else {
+            if( verbose ) fprintf( stderr, "gpsfeed: query %02x-%02x (%u bytes) refused: only polls are allowed\n", qParser.cls, qParser.id, qParser.len );
+            char note[100];     // UBX-INF-NOTICE with the reason, then the NAK: gpsctl adds the text to its error message
+            int nl = snprintf( note, sizeof note, "gpsfeed query port: only polls are allowed (refused %02x-%02x)", qParser.cls, qParser.id );
+            ubxSendFrame( qMaster, 0x04, 0x02, (const uint8_t *) note, (unsigned) nl );
+            uint8_t nak[2] = { qParser.cls, qParser.id };
+            ubxSendFrame( qMaster, 0x05, 0x00, nak, 2 );
+        }
+    }
+}
+
 static int openPort( const char *port, int baud ) {
     int fd = open( port, O_RDWR | O_NOCTTY | O_CLOEXEC );
     if( fd < 0 ) return -1;
+    ioctl( fd, TIOCEXCL );      // exclusive: other opens by non-root users fail with EBUSY, as gpsd's would (root is caught by gpsctl's /proc check)
     slReturn r = setTermOptions( fd, baud, 8, 1, false, false );
     if( isErrorReturn( r ) ) { close( fd ); return -1; }
     return fd;
@@ -505,18 +647,20 @@ static void pause_s( double seconds ) {      // sleeps in 100 ms steps so a sign
 int main( int argc, char **argv ) {
     const char *confFile = "/etc/gpsctl.conf";
     const char *sockOverride = NULL;
+    const char *queryOverride = NULL;
     int baud = 0;             // -B, else "baud rate" in gpsctl.conf, else 115200 (settled once the config is read)
     bool autobaud = false;
     int opt;
     static const struct option longOptions[] = {
         { "autobaud", no_argument, NULL, 'a' }, { "baud", required_argument, NULL, 'B' }, { "config", required_argument, NULL, 'c' },
-        { "socket", required_argument, NULL, 's' }, { "verbose", no_argument, NULL, 'v' },
+        { "query-port", required_argument, NULL, 'q' }, { "socket", required_argument, NULL, 's' }, { "verbose", no_argument, NULL, 'v' },
         { "version", no_argument, NULL, 'V' }, { "help", no_argument, NULL, 'h' }, { NULL, 0, NULL, 0 } };
-    while( (opt = getopt_long( argc, argv, "aB:c:s:vVh", longOptions, NULL )) != -1 ) {
+    while( (opt = getopt_long( argc, argv, "aB:c:q:s:vVh", longOptions, NULL )) != -1 ) {
         switch( opt ) {
             case 'a': autobaud = true; break;
             case 'B': baud = atoi( optarg ); break;
             case 'c': confFile = optarg; break;
+            case 'q': queryOverride = optarg; break;
             case 's': sockOverride = optarg; break;
             case 'v': verbose++; break;
             case 'V': printVersion(); return 0;
@@ -556,6 +700,13 @@ int main( int argc, char **argv ) {
     s.sock = socket( AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0 );
     if( s.sock < 0 ) { perror( "gpsfeed: socket" ); return 1; }
 
+    const char *queryPath = queryOverride ? queryOverride : iniparser_getstring( gpsctlConf, "gpsfeed:query port", NULL );
+    if( queryPath && *queryPath ) {
+        qMaster = openQueryPty( queryPath, port, iniparser_getstring( gpsctlConf, "gpsfeed:query group", NULL ) );
+        if( qMaster < 0 ) fprintf( stderr, "gpsfeed: cannot make the query port %s (%s); continuing without it\n", queryPath, strerror( errno ) );
+        else fprintf( stderr, "gpsfeed: query port %s (for gpsctl -p %s -Q ...)\n", queryPath, queryPath );
+    }
+
     signal( SIGINT, onSignal );
     signal( SIGTERM, onSignal );
 
@@ -586,6 +737,7 @@ int main( int argc, char **argv ) {
         }
         feedReset( &s );
         s.baud = curBaud;
+        s.pvtPort = strstr( port, "ACM" ) ? 3 : 1;
         double nextPoll = 0, nextSweep = 0;
 
         while( !stopping ) {
@@ -607,16 +759,39 @@ int main( int argc, char **argv ) {
             }
             // requests are never sent while the data is garbled: at a wrong rate they only make frame errors
             if( now_mono() >= nextPoll && !garbled( &s ) ) {
-                if( s.leapEnabled ) sendTimelsPoll( fd );
-                if( s.useUbx ) sendPvtEnable( fd );
-                nextPoll = now_mono() + 30;
+                bool waiting = false;                               // the NAV-PVT rate answer is still awaited: ask nothing else yet
+                if( s.useUbx ) {
+                    if( s.pvtState == 0 ) {                          // first: what is the rate now?
+                        sendPvtRatePoll( fd );
+                        s.pvtState = 1;
+                        s.pvtAskedAt = now_mono();
+                    }
+                    if( s.pvtState == 1 && now_mono() - s.pvtAskedAt >= 1.5 ) {     // no answer: enable, but do not switch off later
+                        if( verbose ) fprintf( stderr, "gpsfeed: no answer to the UBX-NAV-PVT rate poll; it will be left on at exit\n" );
+                        s.pvtOrig = -1;
+                        s.pvtState = 2;
+                    }
+                    if( s.pvtState == 2 ) { sendPvtRate( fd, 1 ); s.pvtEnabled = true; nextPoll = now_mono() + 30; }
+                    else { waiting = true; nextPoll = now_mono() + 0.25; }
+                } else
+                    nextPoll = now_mono() + 30;
+                if( s.leapEnabled && !waiting ) sendTimelsPoll( fd );
             }
 
             checkSilence( &s );
-            struct pollfd p = { .fd = fd, .events = POLLIN };
-            int pr = poll( &p, 1, 1000 );
+            bool qWatch = qMaster >= 0 && now_mono() >= qSkipUntil;
+            struct pollfd pf[2] = { { .fd = fd, .events = POLLIN }, { .fd = qWatch ? qMaster : -1, .events = POLLIN } };
+            int pr = poll( pf, 2, 1000 );
             if( pr < 0 ) { if( errno == EINTR ) continue; perror( "gpsfeed: poll" ); break; }
             if( pr == 0 ) continue;
+            if( pf[1].revents ) {
+                uint8_t qb[256];
+                ssize_t qn = (pf[1].revents & POLLIN) ? read( qMaster, qb, sizeof qb ) : -1;
+                if( qn > 0 ) queryClientBytes( fd, !garbled( &s ), qb, qn );
+                else if( !(qn < 0 && (errno == EINTR || errno == EAGAIN)) ) { qSkipUntil = now_mono() + 0.2; qParser.state = U_IDLE; }
+            }
+            struct pollfd p = pf[0];
+            if( p.revents == 0 ) continue;
             if( (p.revents & (POLLHUP | POLLERR | POLLNVAL)) && !(p.revents & POLLIN) ) break;
 
             uint8_t buf[512];
@@ -626,8 +801,10 @@ int main( int argc, char **argv ) {
 
             struct timeval arrival;           // stamped once per read(), see "known weaknesses" below
             gettimeofday( &arrival, NULL );
+            if( qMaster >= 0 ) { ssize_t w = write( qMaster, buf, (size_t) n ); (void) w; }   // copy for the client, if any
             handleBytes( &s, buf, n, &arrival );
         }
+        if( stopping ) restorePvt( fd, &s );
         close( fd );
         if( !stopping ) {
             fprintf( stderr, "gpsfeed: lost %s, reopening\n", port );
@@ -635,6 +812,7 @@ int main( int argc, char **argv ) {
         }
     }
     close( s.sock );
+    queryClose();
     iniparser_freedict( gpsctlConf );
     return 0;
 }
