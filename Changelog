@@ -1,5 +1,6 @@
-Unreleased - Phil Randal and Claude
+2026-12-15 - Phil Randal and Claude - Release 3.0.1
     gpsfeed is no longer described as a prototype (README, help text, unit file, source comments).  No behaviour change.
+    Update build version to 3.0.1
 
 2026-12-15 - Phil Randal and Claude - Release 3.0.0
     gpsfeed with source = ubx leaves the receiver's NAV-PVT setting as it found it: it polls NAV-PVT's rate (CFG-MSG) on its port
