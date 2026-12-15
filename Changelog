@@ -1,4 +1,4 @@
-Unreleased - Phil Randal and Claude
+2026-12-15 - Phil Randal and Claude - Release 3.0.0
     gpsfeed with source = ubx leaves the receiver's NAV-PVT setting as it found it: it polls NAV-PVT's rate (CFG-MSG) on its port
         before enabling it, and on a clean exit (SIGTERM, SIGINT) puts it back (off if it was off, the old rate if it was on at
         another rate, nothing if it was already once a second).  A receiver that does not answer the poll is left with NAV-PVT on.

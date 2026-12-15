@@ -1,10 +1,10 @@
-# What's new since v1.22
+# What's new since v1.22 (up to 3.0.0)
 
-This covers everything after v1.22 (2026-10-27): releases 1.23 to 2.5.0, plus the unreleased work that will become 3.0.0. The Changelog has the full detail.
+This covers everything after v1.22 (2026-10-27): releases 1.23 to 3.0.0 (2026-12-15). The Changelog has the full detail.
 
 ## Breaking changes
 - **Config numbers must be plain numbers (1.39).** Units or trailing text after a value now give a warning, and the default is used. Put units in `;` comments.
-- **`--galileo` is removed (unreleased, so 3.0.0).** Use `--satellites`; they did the same thing.
+- **`--galileo` is removed (3.0.0).** Use `--satellites`; they did the same thing.
 - **An `/etc/gpsctl.conf` from before 2.5.0 needs `baud rate = 115200` (2.5.0).** The units no longer pass `-B 115200`. Without the line, the receiver's rate is left alone and `-a` starts from the top.
 - **`-a`/`-s` methods must be spelled in full as `ascii`, `nmea` or `ubx` (2.2.3).** Abbreviations such as `u` no longer work.
 - **The gpsfeed settings section is now `[gpsfeed]`, not `[chrony]` (2.5.0).** It was never tagged, so only prototype users are affected.
@@ -25,7 +25,7 @@ This covers everything after v1.22 (2026-10-27): releases 1.23 to 2.5.0, plus th
   - It sends the leap indicator and reopens the port after a hangup.
   - It finds the receiver's rate with `-a` and has a systemd unit.
   - It has not been tried through a real leap second or a real port unplug.
-- **gpsfeed query port (unreleased, prototype).** `gpsctl -Q` works while gpsfeed holds the port, through a pty that passes only read-only polls. gpsctl uses it automatically when no `-p` is given.
+- **gpsfeed query port (3.0.0, prototype).** `gpsctl -Q` works while gpsfeed holds the port, through a pty that passes only read-only polls. gpsctl uses it automatically when no `-p` is given.
   - It allows only `-Q`, `-e` (echo, which only reads) and `--check_timing`.
   - It ignores baud options with a warning and refuses anything that changes the receiver.
   - gpsfeed now holds the port exclusively, so non-root programs get "Device or resource busy".
@@ -39,7 +39,7 @@ This covers everything after v1.22 (2026-10-27): releases 1.23 to 2.5.0, plus th
   - gpsctl retries up to three times at boot (1.33).
 
 ## Fixes you might notice
-- **Correct output:** `-e` no longer shows binary UBX frames between the NMEA lines (unreleased). NMEA 4.11 is displayed and sent correctly (1.42). Negative `--echo` seconds are rejected and `fixedAltVarM2` is decoded as signed (2.00).
+- **Correct output:** `-e` no longer shows binary UBX frames between the NMEA lines (3.0.0). NMEA 4.11 is displayed and sent correctly (1.42). Negative `--echo` seconds are rejected and `fixedAltVarM2` is decoded as signed (2.00).
 - **Configuration and timing:**
   - Out-of-range config values are range-checked instead of wrapping.
   - The GNSS configuration is sent only if it changes something.
