@@ -1,3 +1,8 @@
+2026-12-15 - Phil Randal and Claude - Release 3.0.2
+    The -vv line "Using gpsfeed's query port (-p ... to use the receiver's own port)" now names the receiver's own port (the port
+        in gpsctl.conf), not gpsfeed's query port.  Message only, no behaviour change.
+    Update build version to 3.0.2
+
 2026-12-15 - Phil Randal and Claude - Release 3.0.1
     gpsfeed is no longer described as a prototype (README, help text, unit file, source comments).  No behaviour change.
     Update build version to 3.0.1
