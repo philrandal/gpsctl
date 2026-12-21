@@ -29,7 +29,9 @@
 #include <strings.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <ctype.h>
 #include <errno.h>
+#include <limits.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <signal.h>
@@ -662,7 +664,19 @@ int main( int argc, char **argv ) {
     while( (opt = getopt_long( argc, argv, "aB:c:q:s:vVh", longOptions, NULL )) != -1 ) {
         switch( opt ) {
             case 'a': autobaud = true; others = true; break;
-            case 'B': baud = atoi( optarg ); others = true; break;
+            case 'B': {
+                // the whole argument must be a number, and one of the standard rates (as gpsctl's -B requires)...
+                char *end;
+                errno = 0;
+                long b = strtol( optarg, &end, 10 );
+                if( !(isdigit( (unsigned char) optarg[0] ) || optarg[0] == '+') || *end != 0 || errno == ERANGE || b < 1 || b > INT_MAX || getBaudRateCookie( (int) b ) < 0 ) {
+                    fprintf( stderr, "gpsfeed: the specified baud rate (\"%s\") is not a valid one (4800, 9600, 19200, etc.)\ntry gpsfeed --help\n", optarg );
+                    return 2;
+                }
+                baud = (int) b;
+                others = true;
+                break;
+            }
             case 'c': confFile = optarg; break;
             case 'q': queryOverride = optarg; others = true; break;
             case 's': sockOverride = optarg; others = true; break;
@@ -689,11 +703,7 @@ int main( int argc, char **argv ) {
     const char *port = iniparser_getstring( gpsctlConf, "gpsctl:port", "/dev/serial0" );
     if( baud == 0 ) {
         // the rate gpsctl keeps the receiver at (0 or no entry: no preference)...
-        baud = iniparser_getint( gpsctlConf, "gpsctl:baud rate", 0 );
-        if( baud != 0 && getBaudRateCookie( baud ) < 0 ) {
-            fprintf( stderr, "gpsfeed: gpsctl:baud rate = %d is not a valid baud rate (4800, 9600, 19200, etc.); ignoring it\n", baud );
-            baud = 0;
-        }
+        baud = getConfigBaudOrNone( "gpsctl:baud rate" );      // (a bad value is warned about and ignored)
         if( baud == 0 ) baud = 115200;
     }
 
@@ -703,8 +713,12 @@ int main( int argc, char **argv ) {
                : iniparser_getstring( gpsctlConf, "gpsfeed:socket", "/var/run/chrony.clk.ttyAMA0.sock" );
     s.leapEnabled = iniparser_getboolean( gpsctlConf, "gpsfeed:leap", 1 ) != 0;
     s.autobaud = autobaud;
-    int minBaud = iniparser_getint( gpsctlConf, "gpsctl:autobaud minimum", 9600 );
-    int maxBaud = iniparser_getint( gpsctlConf, "gpsctl:autobaud maximum", 921600 );
+    int minBaud = getConfigBaud( "gpsctl:autobaud minimum", 9600 );      // (a bad value is warned about, and the default used)
+    int maxBaud = getConfigBaud( "gpsctl:autobaud maximum", 921600 );
+    if( autobaud && minBaud > maxBaud ) {
+        fprintf( stderr, "gpsfeed: the minimum autobaud rate (%d) is above the maximum (%d): see [gpsctl] autobaud minimum and maximum\n", minBaud, maxBaud );
+        return 1;
+    }
     const char *source = iniparser_getstring( gpsctlConf, "gpsfeed:source", "nmea" );
     if( strcasecmp( source, "ubx" ) == 0 ) s.useUbx = true;
     else if( strcasecmp( source, "nmea" ) != 0 )

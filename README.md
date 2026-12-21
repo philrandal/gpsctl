@@ -273,7 +273,7 @@ and, apart from the port, uses a new section:
 * Nothing is sent without a valid fix.  If no sample has been sent for 10 s, it says so once (for example when RMC
   has been turned off in `gpsctl.conf`; ZDA is optional).  If the port hangs up it is reopened every 2 s.  If chrony is restarted it
   reports that sending failed, once, and carries on when the socket is back.
-* `-v` prints each sample, `-vv` also the leap data from the receiver and bad checksums.  `-B` is the baud rate (default:
+* `-v` prints each sample, `-vv` also the leap data from the receiver and bad checksums.  `-B` is the baud rate (a standard one; anything else is refused) (default:
   `baud rate` in `gpsctl.conf`, else 115200), `-a` finds the receiver's rate (see the next point; the unit uses `-a`), `-c` another config file, `--validate` checks the config file as gpsfeed reads it (its own `[gpsfeed]` entries and the few `[gpsctl]` ones it uses, with typos, repeats and bad values anywhere in the file) and exits without touching the receiver (see `gpsctl --validate`), `-s` another socket,
   `-q` the query port (below), `-V` prints the version and build details (the same four lines as `gpsctl -V`) and `-h` or `--help` lists the options;
   every option also has a long form (`--baud`, `--config`, `--query-port`, `--socket`, `--verbose`, `--version`, `--help`).
