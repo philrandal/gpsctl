@@ -318,6 +318,30 @@ static const char *nearestSection(const char *lsection) {
     return best;
 }
 
+// The nearest of some names to what was written (ignoring case and spaces around it), or NULL if none is near.
+static const char *nearestName(const char *text, const char *const *names, size_t count) {
+    char t[ 160 ];
+    lower(t, sizeof t, text);
+    char *start = trim(t);
+    const char *best = NULL;
+    int bestd = 99;
+    for (size_t i = 0; i < count; i++) {
+        char l[ 160 ];
+        lower(l, sizeof l, names[i]);
+        int d = distance(start, l);
+        if (d < bestd && near(d, l)) { bestd = d; best = names[i]; }
+    }
+    return best;
+}
+
+// The names that the settings written as a number or a name may be written as (as the readers in ublox.c and gpsctl.c have them)
+static const char *const syncNames[]  = { "ascii", "nmea", "ubx" };
+static const char *const dynNames[]   = { "Portable", "Stationary", "Pedestrian", "Automotive", "Sea", "Air1G", "Air2G", "Air4G", "Watch", "Bike" };
+static const char *const fixNames[]   = { "2D only", "3D only", "Auto 2D/3D" };
+static const char *const utcNames[]   = { "Auto", "USNO", "GLONASS", "BeiDou" };
+static const char *const sourceNames[] = { "nmea", "ubx" };
+#define NAMES(list) list, sizeof list / sizeof list[0]
+
 static const entry *nearestKey(const char *lsection, const char *lkey) {
     const entry *best = NULL;
     int bestd = 99;
@@ -453,7 +477,9 @@ static void checkValue(const dictionary *d, const entry *e) {
             return;
         case tSource:
             if (strcasecmp(text, "nmea") != 0 && strcasecmp(text, "ubx") != 0) {
-                say(levelError, line, name, "\"%s\" is not nmea or ubx; gpsfeed would use nmea", text);
+                const char *guess = nearestName(text, NAMES(sourceNames));
+                if (guess) say(levelError, line, name, "\"%s\" is not nmea or ubx; gpsfeed would use nmea; did you mean \"%s\"?", text, guess);
+                else say(levelError, line, name, "\"%s\" is not nmea or ubx; gpsfeed would use nmea", text);
                 vi->bad = true;
             }
             return;
@@ -479,7 +505,21 @@ static void checkValue(const dictionary *d, const entry *e) {
         snprintf(msg, sizeof msg, "%s", m);
         size_t n = strlen(msg);
         while (n > 0 && (msg[n - 1] == '\n' || msg[n - 1] == ' ')) msg[--n] = 0;
-        say(levelError, line, name, "value %s", msg);
+        // a name that is nearly right?  (only for the settings that take names, and when it is not a number)
+        const char *guess = NULL;
+        char *numEnd;
+        (void) strtol(text, &numEnd, 0);
+        if (numEnd == text || *numEnd != 0) {
+            switch (e->type) {
+                case tSync:     guess = nearestName(text, NAMES(syncNames)); break;
+                case tDynModel: guess = nearestName(text, NAMES(dynNames)); break;
+                case tFixMode:  guess = nearestName(text, NAMES(fixNames)); break;
+                case tUtc:      guess = nearestName(text, NAMES(utcNames)); break;
+                default: break;
+            }
+        }
+        if (guess) say(levelError, line, name, "value %s; did you mean \"%s\"?", msg, guess);
+        else say(levelError, line, name, "value %s", msg);
     }
 }
 
