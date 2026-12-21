@@ -186,7 +186,7 @@ static int byLine(const void *pa, const void *pb) {
 }
 
 static void printFindings(void) {
-    qsort(found, nfound, sizeof *found, byLine);
+    if (nfound > 0) qsort(found, nfound, sizeof *found, byLine);
     for (size_t i = 0; i < nfound; i++) {
         char place[ 24 ] = "";
         if (found[i].line > 0) snprintf(place, sizeof place, "line %d: ", found[i].line);

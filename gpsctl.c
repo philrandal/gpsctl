@@ -913,7 +913,7 @@ static slReturn parseValidate(void* ptrArg, int intArg, const optionDef_slOption
 
 // --validate looks at a file and nothing else, so it can't go with any other option (they all want the receiver)...
 static slReturn constrainValidate(const optionDef_slOptions* defs, const psloConfig* config, const state_slOptions* state) {
-    for (const optionDef_slOptions* o = defs; o->longOpt != NULL || o->shortOpt != 0; o++) {
+    for (const optionDef_slOptions* o = defs; o->maxCount != 0; o++) {     // (the terminator is the entry with a zero maxCount; its other fields are not set)
         if (o->longOpt != NULL && strcmp(o->longOpt, "validate") == 0) continue;
         if ((o->longOpt != NULL && hasLongOption_slOptions(o->longOpt, state)) ||
             (o->shortOpt != 0 && o->shortOpt != ' ' && hasShortOption_slOptions(o->shortOpt, state)))
