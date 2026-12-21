@@ -274,7 +274,7 @@ and, apart from the port, uses a new section:
   has been turned off in `gpsctl.conf`; ZDA is optional).  If the port hangs up it is reopened every 2 s.  If chrony is restarted it
   reports that sending failed, once, and carries on when the socket is back.
 * `-v` prints each sample, `-vv` also the leap data from the receiver and bad checksums.  `-B` is the baud rate (default:
-  `baud rate` in `gpsctl.conf`, else 115200), `-a` finds the receiver's rate (see the next point; the unit uses `-a`), `-c` another config file, `-s` another socket,
+  `baud rate` in `gpsctl.conf`, else 115200), `-a` finds the receiver's rate (see the next point; the unit uses `-a`), `-c` another config file, `--validate` checks the config file as gpsfeed reads it (its own `[gpsfeed]` entries and the few `[gpsctl]` ones it uses, with typos, repeats and bad values anywhere in the file) and exits without touching the receiver (see `gpsctl --validate`), `-s` another socket,
   `-q` the query port (below), `-V` prints the version and build details (the same four lines as `gpsctl -V`) and `-h` or `--help` lists the options;
   every option also has a long form (`--baud`, `--config`, `--query-port`, `--socket`, `--verbose`, `--version`, `--help`).
 * It must run as root: chrony's socket is `root:root` with mode 0755.
@@ -351,6 +351,7 @@ there, and `gpsctl -Q` uses it:
         --satellites            configure the GPS Satellites only
         --configure_for_timing  configure the GPS for maximum timing precision
         --check_timing          check that the GPS matches the timing settings in gpsctl.conf and has a valid, accurate time; exits with an error if not
+        --validate[=file]       check a configuration file (default /etc/gpsctl.conf) without using the receiver; exits with an error if it has errors
         --save_config           save the GPS configuration to battery-backed RAM, and to flash, EEPROM and SPI flash if the module has them
         --reset                 reset the GPS
         --factory_reset=yes     restore the GPS to its factory defaults, erasing its saved configuration; the GPS goes back to 9600 baud
@@ -489,6 +490,20 @@ To view the current u-blox config
  field allows, is reported on stderr and the default is used.  Anything else on the line (units, remarks) goes in a
  comment, which starts with ';' or '#' and runs to the end of the line, e.g. `Antenna cable delay = 56 ; nanoseconds`.
  (A value can therefore not contain ';' or '#'.)
+
+ `gpsctl --validate` (or `--validate=<file>` for another file) checks the file without touching the receiver, so it can be run
+ anywhere, before or after editing it.  It reports, with the line number:
+ * sections and entries that gpsctl does not read, which are otherwise ignored without a word (`[Galilei]` for `[Galileo]`,
+   `Minimun elevation`), with the nearest real name;
+ * entries that are given twice (only the last one counts);
+ * values that are not what the entry takes (not a number, out of range, not yes/no, not a known name), using the same checks
+   that a real run makes;
+ * settings that contradict each other or could never work (minimum channels above maximum, no satellite system enabled,
+   a pulse longer than its period, `gpsfeed` taking its time from NMEA while NMEA or RMC is off, ...);
+ * entries that are missing, which is only a warning, as the default is used.  The `[gpsfeed]` section is not asked for, as
+   gpsctl does not use it (some systems never run gpsfeed), but what is there is checked.  `gpsfeed --validate` asks for it instead.
+
+ It exits with 1 if there are errors (warnings alone give 0) and 0 otherwise.  It cannot be combined with other options.
 
  Note: Either BeiDou or Glonass can be configured, but not both at the same time as GPS or Galileo.  If neither GPS nor Galileo are enabled, you can enable both BeiDou and Glonass.  If you try with GPS or Galileo enabled, the [gpsctl] option "prefer beidou to glonass if both enabled" (default: no) will override one of them.
 

@@ -269,6 +269,15 @@ int getConfigInt( const char *key, long notfound, long min, long max );
 typedef struct { const char *name; int value; } configName;
 int getConfigChoice( const char *key, long notfound, long min, long max, const configName *names, size_t count, size_t canonical );
 double getConfigDouble( const char *key, double notfound, double min, double max );
+int getConfigNMEAVersion( const char *key, int notfound );
+int getConfigUTCStandard( const char *key, int notfound );
+int getConfigDynamicModel( const char *key, int notfound );
+int getConfigFixMode( const char *key, int notfound );
+int getConfigChannels( const char *key, int notfound );
+int getConfigBaud( const char *key, int notfound );
+int getConfigBaudOrNone( const char *key );
+// Collect the configuration readers' complaints with a function (--validate does) instead of printing them on stderr; NULL puts it back.
+void setConfigWarningHook( void (*hook)( const char *message ) );
 slReturn ubxConfigNMEAVersion( int fdPort, int verbosity, uint8_t nmeaVersion );
 slReturn ubxConfigSatellites( int fdPort, int verbosity );
 slReturn ubxConfigTimePulse( int fdPort, int verbosity );

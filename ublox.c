@@ -745,6 +745,27 @@ extern slReturn ubxConfigNMEAVersion(int fdPort, int verbosity, uint8_t nmeaVers
 }
 
 
+// Where the configuration readers below report a bad value.  Normally that is stderr, as "Warning: ..."; --validate sets
+// a hook instead, so that the very same checks that the real run makes (and so the very same messages) can be collected
+// and reported with the file, line and section they belong to.
+static void (*configWarnHook)(const char *message) = NULL;
+
+extern void setConfigWarningHook(void (*hook)(const char *message)) {
+    configWarnHook = hook;
+}
+
+static void configWarn(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void configWarn(const char *fmt, ...) {
+    char message[ 512 ];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(message, sizeof message, fmt, ap);
+    va_end(ap);
+    if (configWarnHook) configWarnHook(message);
+    else fprintf(stderr, "Warning: %s", message);
+}
+
+
 // Reads a yes/no value from the configuration.  iniparser_getboolean() decides on the first character(s) only and quietly
 // returns the default for any other text, so "enabled = disabled" would leave a default-on setting ON.  A recognised
 // value gives the same answer whatever default is passed, so asking with both defaults tells us whether the text was
@@ -754,7 +775,7 @@ extern int getConfigBool(const char *key, int notfound) {
     int result = iniparser_getboolean(gpsctlConf, key, notfound);
     if (iniparser_find_entry(gpsctlConf, key) &&
         (iniparser_getboolean(gpsctlConf, key, 0) != iniparser_getboolean(gpsctlConf, key, 1))) {
-        fprintf(stderr, "Warning: %s = \"%s\" is not a recognised yes/no value (use yes/no, true/false, on/off or 1/0); "
+        configWarn("%s = \"%s\" is not a recognised yes/no value (use yes/no, true/false, on/off or 1/0); "
                         "using the default\n", key, iniparser_getstring(gpsctlConf, key, ""));
     }
     return result;
@@ -778,16 +799,16 @@ extern int getConfigInt(const char *key, long notfound, long min, long max) {
     long value = strtol(text, &end, 0);
     bool rangeError = (errno == ERANGE);   // overflow/underflow: value is LONG_MAX or LONG_MIN
     if ((end == text) || (*end != 0)) {
-        fprintf(stderr, "Warning: %s = \"%s\" is not a whole number; using the default (%ld)\n", key, text, notfound);
+        configWarn("%s = \"%s\" is not a whole number; using the default (%ld)\n", key, text, notfound);
         return (int) notfound;
     }
     if (rangeError) {
-        fprintf(stderr, "Warning: %s = \"%s\" is outside the range of a long; using the default (%ld)\n",
+        configWarn("%s = \"%s\" is outside the range of a long; using the default (%ld)\n",
                 key, text, notfound);
         return (int) notfound;
     }
     if ((value < min) || (value > max)) {
-        fprintf(stderr, "Warning: %s = %ld is outside %ld..%ld; using the default (%ld)\n", key, value, min, max, notfound);
+        configWarn("%s = %ld is outside %ld..%ld; using the default (%ld)\n", key, value, min, max, notfound);
         return (int) notfound;
     }
     return (int) value;
@@ -829,7 +850,7 @@ extern int getConfigChoice(const char *key, long notfound, long min, long max, c
             strncat(list, names[i].name, sizeof list - strlen(list) - 1);
             if (names[i].value == notfound) snprintf(defName, sizeof defName, "%s", names[i].name);
         }
-        fprintf(stderr, "Warning: %s = \"%s\" is not a number or a recognised name (use %s); using the default (%s)\n",
+        configWarn("%s = \"%s\" is not a number or a recognised name (use %s); using the default (%s)\n",
                 key, text, list, defName);
         return (int) notfound;
     }
@@ -848,11 +869,11 @@ extern double getConfigDouble(const char *key, double notfound, double min, doub
     char *end;
     double value = strtod(text, &end);
     if ((end == text) || (*end != 0) || !isfinite(value)) {
-        fprintf(stderr, "Warning: %s = \"%s\" is not a number; using the default (%g)\n", key, text, notfound);
+        configWarn("%s = \"%s\" is not a number; using the default (%g)\n", key, text, notfound);
         return notfound;
     }
     if ((value < min) || (value > max)) {
-        fprintf(stderr, "Warning: %s = %.10g is outside %.10g..%.10g; using the default (%g)\n",
+        configWarn("%s = %.10g is outside %.10g..%.10g; using the default (%g)\n",
                 key, value, min, max, notfound);
         return notfound;
     }
@@ -865,14 +886,14 @@ extern double getConfigDouble(const char *key, double notfound, double min, doub
 // give the version as it is written (2.1, 2.3, 4.0, 4.1, 4.10 or 4.11), or as the decimal digits of that byte (21, 23, 40,
 // 41, 410 or 411).  Anything else is reported (on stderr) and the default is used, rather than sending the receiver a
 // version byte it does not define.
-static int getConfigNMEAVersion(const char *key, int notfound) {
+extern int getConfigNMEAVersion(const char *key, int notfound) {
     const char *text = iniparser_getstring(gpsctlConf, key, NULL);
     if (text == NULL) return notfound;                               // not in the configuration: the default
 
     char *end;
     double value = strtod(text, &end);
     if ((end == text) || (*end != 0) || !isfinite(value)) {
-        fprintf(stderr, "Warning: %s = \"%s\" is not a number; using the default (0x%02X)\n", key, text, notfound);
+        configWarn("%s = \"%s\" is not a number; using the default (0x%02X)\n", key, text, notfound);
         return notfound;
     }
 
@@ -895,7 +916,7 @@ static int getConfigNMEAVersion(const char *key, int notfound) {
         case 410: version = 0x41; break;                             // NMEA 4.1, also written 4.10
         case 411: version = 0x4B; break;                             // NMEA 4.11
         default:
-            fprintf(stderr, "Warning: %s = %s is not 2.1, 2.3, 4.0, 4.1 or 4.11; using the default (0x%02X)\n",
+            configWarn("%s = %s is not 2.1, 2.3, 4.0, 4.1 or 4.11; using the default (0x%02X)\n",
                     key, text, notfound);
             return notfound;
     }
@@ -915,7 +936,7 @@ static const configName utcStandardNames[] = {
     { "Auto", AutoUTC }, { "USNO", USNO_UTC }, { "GLONASS", GLONASS_UTC }, { "BeiDou", BeiDou_UTC },
 };
 
-static int getConfigUTCStandard(const char *key, int notfound) {
+extern int getConfigUTCStandard(const char *key, int notfound) {
     int utc = getConfigChoice(key, notfound, 0, 255, utcStandardNames, ARRAY_SIZE(utcStandardNames), ARRAY_SIZE(utcStandardNames));
     switch (utc) {
         case AutoUTC:
@@ -927,7 +948,7 @@ static int getConfigUTCStandard(const char *key, int notfound) {
         case NICT_UTC:
             return utc;
         default:
-            fprintf(stderr, "Warning: %s = %d is not a UTC standard u-blox defines (0, 3, 5, 6, 7, 8 or 9); using the default (%d)\n",
+            configWarn("%s = %d is not a UTC standard u-blox defines (0, 3, 5, 6, 7, 8 or 9); using the default (%d)\n",
                     key, utc, notfound);
             return notfound;
     }
@@ -945,7 +966,7 @@ static const configName dynamicModelNames[] = {
     { "Air (less than 4G acceleration)", Air4G },
 };
 
-static int getConfigDynamicModel(const char *key, int notfound) {
+extern int getConfigDynamicModel(const char *key, int notfound) {
     int model = getConfigChoice(key, notfound, Portable, Bike, dynamicModelNames, ARRAY_SIZE(dynamicModelNames), 10);
     switch (model) {
         case Portable:
@@ -960,7 +981,7 @@ static int getConfigDynamicModel(const char *key, int notfound) {
         case Bike:
             return model;
         default:
-            fprintf(stderr, "Warning: %s = %d is not one of the dynamic models u-blox defines; using the default (%d)\n",
+            configWarn("%s = %d is not one of the dynamic models u-blox defines; using the default (%d)\n",
                     key, model, notfound);
             return notfound;
     }
@@ -970,13 +991,38 @@ static int getConfigDynamicModel(const char *key, int notfound) {
 // Reads the fix mode from the configuration: a number from 1 to 3 or one of the names -Q config prints.
 static const configName fixModeNames[] = { { "2D only", Only2D }, { "3D only", Only3D }, { "Auto 2D/3D", Auto2D3D } };
 
-static int getConfigFixMode(const char *key, int notfound) {
+extern int getConfigFixMode(const char *key, int notfound) {
     return getConfigChoice(key, notfound, Only2D, Auto2D3D, fixModeNames, ARRAY_SIZE(fixModeNames), ARRAY_SIZE(fixModeNames));
 }
 
 
+// Reads a baud rate from the configuration: a whole number that is one of the standard rates (as the command line
+// requires).  Anything else is reported and the default is used...
+extern int getConfigBaud(const char *key, int notfound) {
+    int baud = getConfigInt(key, notfound, 1, INT_MAX);
+    if (getBaudRateCookie(baud) < 0) {
+        configWarn("%s = %d is not a valid baud rate (4800, 9600, 19200, etc.); using the default (%d)\n",
+                   key, baud, notfound);
+        return notfound;
+    }
+    return baud;
+}
+
+
+// Reads "baud rate" from the configuration: 0 (or no entry) means leave the receiver alone, anything else must be one of
+// the standard rates.  A bad value is reported and ignored...
+extern int getConfigBaudOrNone(const char *key) {
+    int baud = getConfigInt(key, 0, 0, INT_MAX);
+    if (baud != 0 && getBaudRateCookie(baud) < 0) {
+        configWarn("%s = %d is not a valid baud rate (4800, 9600, 19200, etc.); ignoring it\n", key, baud);
+        return 0;
+    }
+    return baud;
+}
+
+
 // A channel count goes into a single byte of the CFG-GNSS message.
-static int getConfigChannels(const char *key, int notfound) {
+extern int getConfigChannels(const char *key, int notfound) {
     return getConfigInt(key, notfound, 0, 255);
 }
 
@@ -988,7 +1034,7 @@ static void getConfigChannelRange(const char *minKey, const char *maxKey, int mi
     *minch = getConfigChannels(minKey, minDefault);
     *maxch = getConfigChannels(maxKey, maxDefault);
     if (*minch > *maxch) {
-        fprintf(stderr, "Warning: %s = %d is above %s = %d; using the defaults (%d and %d)\n",
+        configWarn("%s = %d is above %s = %d; using the defaults (%d and %d)\n",
                 minKey, *minch, maxKey, *maxch, minDefault, maxDefault);
         *minch = minDefault;
         *maxch = maxDefault;

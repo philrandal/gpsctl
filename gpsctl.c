@@ -62,6 +62,7 @@
 #include "sl_options.h"
 #include "sl_general.h"
 #include "sl_serial.h"
+#include "confcheck.h"
 #include "ublox.h"
 #include "cJSON.h"
 
@@ -96,6 +97,8 @@ struct clientData_slOptions {
     bool nmeaApplied;
     bool sharedPort;
     bool feedPort;      // the port is gpsfeed's query port, chosen automatically for a -Q-only command line
+    bool validate;      // --validate: check a configuration file, and touch nothing else
+    const char *validatePath;   // the file --validate checks
 };
 
 dictionary *gpsctlConf;
@@ -897,6 +900,36 @@ static slReturn parseInt(void* ptrArg, int intArg, const optionDef_slOptions* de
 
     // then return with no error...
     return makeOkReturn();
+}
+
+
+// --validate[=file]: the file to check, /etc/gpsctl.conf if none is given.
+static slReturn parseValidate(void* ptrArg, int intArg, const optionDef_slOptions* def, const char* arg, clientData_slOptions* clientData) {
+    clientData->validate = true;
+    clientData->validatePath = (arg != NULL && *arg != '\0') ? arg : "/etc/gpsctl.conf";
+    return makeOkReturn();
+}
+
+
+// --validate looks at a file and nothing else, so it can't go with any other option (they all want the receiver)...
+static slReturn constrainValidate(const optionDef_slOptions* defs, const psloConfig* config, const state_slOptions* state) {
+    for (const optionDef_slOptions* o = defs; o->longOpt != NULL || o->shortOpt != 0; o++) {
+        if (o->longOpt != NULL && strcmp(o->longOpt, "validate") == 0) continue;
+        if ((o->longOpt != NULL && hasLongOption_slOptions(o->longOpt, state)) ||
+            (o->shortOpt != 0 && o->shortOpt != ' ' && hasShortOption_slOptions(o->shortOpt, state)))
+            return makeErrorFmtMsgReturn(ERR_ROOT, "--validate only checks the configuration file, so it can't be used with %s%s",
+                                         o->longOpt ? "--" : "-", o->longOpt ? o->longOpt : (char[]) { o->shortOpt, 0 });
+    }
+    return makeOkReturn();
+}
+
+
+// Checks the configuration file, prints what is wrong with it, and exits: 1 if there are errors, else 0...
+static slReturn actionValidate(const optionDef_slOptions* defs, const psloConfig* config) {
+    clientData_slOptions* cd = config->clientData;
+    int status = validateConfig(cd->validatePath, false);
+    fflush(stdout);
+    exit(status);
 }
 
 
@@ -1761,6 +1794,9 @@ static slReturn openSerialPort(const psloConfig* config) {
 static slReturn actionSetup(const optionDef_slOptions* defs, const psloConfig* config) {
     clientData_slOptions* cd = config->clientData;
 
+    // --validate reads a file and nothing else; there is no port to open...
+    if (cd->validate) return makeOkReturn();
+
     // gpsfeed's query port, if one was chosen: when it can't be opened (nobody home, or no permission) fall back to the
     // receiver's own port, and say so on stderr so that -j output stays clean...
     if (cd->feedPort) {
@@ -2060,6 +2096,15 @@ static optionDef_slOptions* getOptionDefs(clientData_slOptions* clientData) {
             "check that the GPS matches the timing settings in gpsctl.conf and has a valid, accurate time; exits with an error if not"
     };
 
+    optionDef_slOptions validateDef = {
+            1, "validate", 0, argOptional,                                      // max, long, short, arg
+            parseValidate, NULL, 0,                                             // parser, ptrArg, intArg
+            constrainValidate,                                                  // constrainer
+            actionValidate,                                                     // action
+            "file",                                                             // argument name
+            "check a configuration file (default /etc/gpsctl.conf, or --validate=<file>) without using the receiver: reports unknown or misspelt sections and entries, entries that are missing or given twice, bad values and settings that contradict each other; exits with an error if there are errors"
+    };
+
     optionDef_slOptions configureForTimingDef = {
             1, "configure_for_timing", 0, argNone,                              // max, long, short, arg
             NULL, NULL, 0,                                                      // parser, ptrArg, intArg
@@ -2100,6 +2145,7 @@ static optionDef_slOptions* getOptionDefs(clientData_slOptions* clientData) {
             configureSatellitesDef,
             configureForTimingDef,
             checkTimingDef,
+            validateDef,
             saveConfigDef,
             resetDef,
             echoDef,
@@ -2136,31 +2182,6 @@ static char* exampleText =
     "   gpsctl -p /dev/serial1 -b 9600 -e=5\n"
     "      Exactly the same as the preceding example, using short options.\n"
     "";
-
-
-// Reads a baud rate from the configuration: a whole number that is one of the standard rates (as the command line
-// requires).  Anything else is reported on stderr and the default is used...
-static int getConfigBaud(const char *key, int notfound) {
-    int baud = getConfigInt(key, notfound, 1, INT_MAX);
-    if (getBaudRateCookie(baud) < 0) {
-        fprintf(stderr, "Warning: %s = %d is not a valid baud rate (4800, 9600, 19200, etc.); using the default (%d)\n",
-                key, baud, notfound);
-        return notfound;
-    }
-    return baud;
-}
-
-
-// Reads "baud rate" from the configuration: 0 (or no entry) means leave the receiver alone, anything else must be one of
-// the standard rates.  A bad value is reported on stderr and ignored...
-static int getConfigBaudOrNone(const char *key) {
-    int baud = getConfigInt(key, 0, 0, INT_MAX);
-    if (baud != 0 && getBaudRateCookie(baud) < 0) {
-        fprintf(stderr, "Warning: %s = %d is not a valid baud rate (4800, 9600, 19200, etc.); ignoring it\n", key, baud);
-        return 0;
-    }
-    return baud;
-}
 
 
 // What --version prints besides the number: when and for what this binary was built.  build.sh and CMake pass the build
