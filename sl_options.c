@@ -121,17 +121,19 @@ static const optionDef_slOptions *findByCharOption( char opt, const optionDef_sl
 // Searches through the client-defined options for one with a long option that matches the given string.  If such an
 // option is found, a pointer to it is returned - otherwise, NULL is returned.  Note that the string match ONLY matches
 // the first 'n' characters of the opt argument, where 'n' is the length of the long option in the definition.  This
-// means that opt arguments that include an optional or required option argument will still be matched.
+// means that opt arguments that include an optional or required option argument will still be matched.  Where more than
+// one name matches, the longest wins: "configure_for_timing" must not be taken for "config".
 static const optionDef_slOptions *findByStringOption( char *opt, const optionDef_slOptions *optionDefs ) {
-    const optionDef_slOptions *curDef = optionDefs;
+    const optionDef_slOptions *curDef = optionDefs, *best = NULL;
     while( curDef->maxCount != 0 ) {
         if( !strempty( curDef->longOpt )) {
-            if( 0 == strncmp( opt, curDef->longOpt, strlen( curDef->longOpt )))
-                return curDef;
+            if( 0 == strncmp( opt, curDef->longOpt, strlen( curDef->longOpt ))
+                && ( best == NULL || strlen( curDef->longOpt ) > strlen( best->longOpt )))
+                best = curDef;
         }
         curDef++;
     }
-    return NULL;
+    return best;
 }
 
 
@@ -793,6 +795,44 @@ static slReturn parsePhase( int argc, const psloConfig *config, state_slOptions 
         if( isWarningReturn( eh_result_ )) warningMessageHelper( eh_result_, class );           \
         freeReturn( eh_result_ );                                                               \
     } while( 0 )
+
+extern bool peekOption_slOptions( int argc, const char *const argv[], const psloConfig *config, const char *longOpt,
+                                  const char **arg ) {
+
+    if( arg ) *arg = NULL;
+    slReturn response = validateConfig( config );
+    if( isErrorReturn( response )) { freeReturn( response ); return false; }
+    freeReturn( response );
+
+    state_slOptions state;
+    memset( &state, 0, sizeof state );
+    state.optDefs = ensureOptDefs( config );
+    char *argv_copy[argc];
+    for( int i = 0; i < argc; i++ ) argv_copy[i] = (char *) argv[i];
+    state.argc = argc;
+    state.remainingArgs = argc - 1;
+    state.currentArgIndex = 1;
+    state.ourArgv = (char **) &argv_copy;
+
+    bool found = false;
+    response = parsePhase( argc, config, &state );
+    if( !isErrorReturn( response )) {
+        args_slOptions *args = getReturnInfo( response );
+        free( args->argv );
+        free( args );
+        for( int i = 0; i < state.numOptionRecords; i++ ) {
+            const procOptionRecord *rec = &state.optionRecords[i];
+            if( rec->def->longOpt != NULL && strcmp( rec->def->longOpt, longOpt ) == 0 ) {
+                found = true;
+                if( arg ) *arg = rec->arg;
+            }
+        }
+    }
+    freeReturn( response );
+    free( state.optDefs );
+    return found;
+}
+
 
 extern slReturn process_slOptions( int argc, const char *const argv[], const psloConfig *config ) {
 

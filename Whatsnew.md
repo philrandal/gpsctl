@@ -1,6 +1,16 @@
-# What's new since v1.22 (up to 3.0.0)
+# What's new since v1.22 (up to 3.1.0)
 
-This covers everything after v1.22 (2026-10-27): releases 1.23 to 3.0.0 (2026-12-15). The Changelog has the full detail.
+This covers everything after v1.22 (2026-10-27): releases 1.23 to 3.1.0 (2026-12-22). The Changelog has the full detail.
+
+## New in 3.1.0
+- **`--validate[=file]` in gpsctl and gpsfeed.** It checks a configuration file without using the receiver.
+  - It flags unknown or misspelt sections and entries, and suggests the likely real name.
+  - It flags missing and repeated entries, bad values and settings that contradict each other.
+  - It exits with 1 if there is an error.
+- **`gpsctl -c, --config=file`.** gpsfeed already had it. `-c` wins over `$GPSCTL_CONF`, then `/etc/gpsctl.conf`.
+- **Stricter baud rates in gpsfeed.** `-B` must be a standard rate, and a bad one in the configuration is warned about and ignored.
+
+The sections below cover v1.22 to 3.0.0.
 
 ## Breaking changes
 - **Config numbers must be plain numbers (1.39).** Units or trailing text after a value now give a warning, and the default is used. Put units in `;` comments.

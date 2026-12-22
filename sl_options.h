@@ -76,4 +76,9 @@ char* getName_slOptions( const optionDef_slOptions* );
 
 slReturn process_slOptions( int argc, const char *const argv[], const psloConfig* config );
 
+// Looks through the command line, without acting on it, for the option with the given long name: true if it is there, with
+// its argument (or NULL) in *arg.  (For what has to be known before the options are processed: which configuration file to
+// load.)  A command line that doesn't parse gives false; process_slOptions() then says what is wrong with it.
+bool peekOption_slOptions( int argc, const char *const argv[], const psloConfig* config, const char* longOpt, const char** arg );
+
 #endif //GPSCTL_SL_OPTIONS_H
