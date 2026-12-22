@@ -371,6 +371,27 @@ static const entry *findEntry(const char *lsection, const char *lkey) {
     return NULL;
 }
 
+
+// For a section whose name is nothing like a real one: the one section that has more than half of its entries, if any.
+static const char *sectionByEntries(const dictionary *d, const char *lsection, int count) {
+    const char *best = NULL, *previous = "";
+    int bestn = 0;
+    bool tie = false;
+    size_t len = strlen(lsection);
+    for (size_t i = 0; i < NENTRIES; i++) {
+        if (strcmp(table[i].section, previous) == 0) continue;      // (the table is grouped by section)
+        previous = table[i].section;
+        char ls[ 80 ];
+        lower(ls, sizeof ls, previous);
+        int n = 0;
+        for (unsigned j = 0; j < d->n; j++)
+            if (strncmp(d->key[j], lsection, len) == 0 && d->key[j][len] == ':' && findEntry(ls, d->key[j] + len + 1)) n++;
+        if (n > bestn) { bestn = n; best = previous; tie = false; }
+        else if (n == bestn) tie = true;
+    }
+    return (!tie && bestn * 2 > count) ? best : NULL;
+}
+
 static const entry *lookup(const char *section, const char *key) {
     char ls[ 80 ], lk[ 160 ];
     lower(ls, sizeof ls, section);
@@ -553,7 +574,8 @@ static void checkUnknown(const dictionary *d) {
         size_t klen = strlen(k);
         for (unsigned j = 0; j < d->n; j++)
             if (strncmp(d->key[j], k, klen) == 0 && d->key[j][klen] == ':') count++;
-        const char *near_ = nearestSection(k);
+        const char *near_ = nearestSection(k), *going = "";
+        if (near_ == NULL && (near_ = sectionByEntries(d, k, count)) != NULL) going = "going by its entries, ";
         char where[ 100 ];
         snprintf(where, sizeof where, "[%s]", rawName(k, NULL));
         char lnear[ 80 ] = "";
@@ -561,11 +583,11 @@ static void checkUnknown(const dictionary *d) {
         int already = near_ ? lineOfSection(lnear) : 0;
         if (near_ && already) {
             say(levelError, lineOfSection(k), where,
-                "unknown section, so its %d entr%s ignored; did you mean [%s]? There is already a [%s] section at line %d: "
-                "move any of these that you want into it", count, count == 1 ? "y is" : "ies are", near_, near_, already);
+                "unknown section, so its %d entr%s ignored; %sdid you mean [%s]? There is already a [%s] section at line %d: "
+                "move any of these that you want into it", count, count == 1 ? "y is" : "ies are", going, near_, near_, already);
         } else if (near_) {
-            say(levelError, lineOfSection(k), where, "unknown section, so its %d entr%s ignored; did you mean [%s]?",
-                count, count == 1 ? "y is" : "ies are", near_);
+            say(levelError, lineOfSection(k), where, "unknown section, so its %d entr%s ignored; %sdid you mean [%s]?",
+                count, count == 1 ? "y is" : "ies are", going, near_);
         } else {
             say(levelError, lineOfSection(k), where, "unknown section, so its %d entr%s ignored", count,
                 count == 1 ? "y is" : "ies are");

@@ -500,7 +500,8 @@ To view the current u-blox config
  `gpsctl --validate` (or `--validate=<file>`, or `-c`, for another file) checks the file without touching the receiver, so it can be run
  anywhere, before or after editing it.  It reports, with the line number:
  * sections and entries that gpsctl does not read, which are otherwise ignored without a word (`[Galilei]` for `[Galileo]`,
-   `Minimun elevation`), with the nearest real name;
+   `Minimun elevation`), with the nearest real name.  A section whose name is nothing like a real one is matched by
+   the entries in it, if more than half of them belong to one section;
  * entries that are given twice (only the last one counts);
  * values that are not what the entry takes (not a number, out of range, not yes/no, not a known name), using the same checks
    that a real run makes;
