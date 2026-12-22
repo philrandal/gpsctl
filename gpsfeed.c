@@ -116,8 +116,8 @@ static void printHelp( void ) {
 "                       garbled (it only listens; nothing is sent while looking)\n"
 "  -B, --baud=RATE      serial rate of the receiver (default: \"baud rate\" in\n"
 "                       gpsctl.conf, else 115200); with -a, the first rate tried\n"
-"  -c, --config=FILE    configuration file (default /etc/gpsctl.conf)\n"
-"      --validate       check the configuration file (see -c) as gpsfeed reads it, without touching the receiver: unknown, misspelt\n"
+"  -c, --config=FILE    configuration file (default $GPSCTL_CONF, else /etc/gpsctl.conf)\n"
+"      --validate[=FILE]  check the configuration file (FILE, or see -c) as gpsfeed reads it, without touching the receiver: unknown, misspelt\n"
 "                       or repeated entries, missing entries, bad values; exits with 1 if there are errors.  Not to be used with other options\n"
 "  -q, --query-port=PATH  make a pseudo-terminal, with a symlink at PATH, that gpsctl can use as its port to query the\n"
 "                       receiver while gpsfeed runs: gpsctl -p PATH -Q fix.  Only UBX polls (read-only requests) get\n"
@@ -650,7 +650,9 @@ static void pause_s( double seconds ) {      // sleeps in 100 ms steps so a sign
 }
 
 int main( int argc, char **argv ) {
-    const char *confFile = "/etc/gpsctl.conf";
+    const char *env = getenv( "GPSCTL_CONF" );
+    const char *confFile = (env != NULL && *env != '\0') ? env : "/etc/gpsctl.conf";
+    const char *configArg = NULL, *validateArg = NULL;
     const char *sockOverride = NULL;
     const char *queryOverride = NULL;
     int baud = 0;             // -B, else "baud rate" in gpsctl.conf, else 115200 (settled once the config is read)
@@ -659,7 +661,7 @@ int main( int argc, char **argv ) {
     static const struct option longOptions[] = {
         { "autobaud", no_argument, NULL, 'a' }, { "baud", required_argument, NULL, 'B' }, { "config", required_argument, NULL, 'c' },
         { "query-port", required_argument, NULL, 'q' }, { "socket", required_argument, NULL, 's' }, { "verbose", no_argument, NULL, 'v' },
-        { "version", no_argument, NULL, 'V' }, { "help", no_argument, NULL, 'h' }, { "validate", no_argument, NULL, 1000 }, { NULL, 0, NULL, 0 } };
+        { "version", no_argument, NULL, 'V' }, { "help", no_argument, NULL, 'h' }, { "validate", optional_argument, NULL, 1000 }, { NULL, 0, NULL, 0 } };
     bool validate = false, others = false;
     while( (opt = getopt_long( argc, argv, "aB:c:q:s:vVh", longOptions, NULL )) != -1 ) {
         switch( opt ) {
@@ -677,11 +679,11 @@ int main( int argc, char **argv ) {
                 others = true;
                 break;
             }
-            case 'c': confFile = optarg; break;
+            case 'c': confFile = configArg = optarg; break;
             case 'q': queryOverride = optarg; others = true; break;
             case 's': sockOverride = optarg; others = true; break;
             case 'v': verbose++; others = true; break;
-            case 1000: validate = true; break;
+            case 1000: validate = true; if( optarg != NULL && *optarg != '\0' ) validateArg = optarg; break;
             case 'V': printVersion(); return 0;
             case 'h': printHelp(); return 0;
             default:
@@ -693,7 +695,11 @@ int main( int argc, char **argv ) {
 
     if( validate ) {
         if( others ) { fprintf( stderr, "gpsfeed: --validate only checks the configuration file (-c names it), so it can't be used with other options\n" ); return 2; }
-        int status = validateConfig( confFile, true );
+        if( validateArg != NULL && configArg != NULL && strcmp( validateArg, configArg ) != 0 ) {
+            fprintf( stderr, "gpsfeed: --validate=<file> and -c, --config name different files; give one of them\n" );
+            return 2;
+        }
+        int status = validateConfig( validateArg != NULL ? validateArg : confFile, true );
         fflush( stdout );
         return status;
     }

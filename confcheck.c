@@ -533,14 +533,6 @@ static void checkValue(const dictionary *d, const entry *e) {
 // Entries and sections that are not known, that are missing, or that are there twice
 
 static bool covered[ NENTRIES ];            // an unknown entry looked like this one, so don't also say it is missing
-static const char *coveredSection[ 16 ];    // likewise for a whole section
-static int ncoveredSection;
-
-static bool sectionCovered(const char *section) {
-    for (int i = 0; i < ncoveredSection; i++)
-        if (strcasecmp(coveredSection[i], section) == 0) return true;
-    return false;
-}
 
 static const char *rawName(const char *lsection, const char *lkey) {
     for (size_t i = 0; i < nlines; i++)
@@ -564,8 +556,14 @@ static void checkUnknown(const dictionary *d) {
         const char *near_ = nearestSection(k);
         char where[ 100 ];
         snprintf(where, sizeof where, "[%s]", rawName(k, NULL));
-        if (near_) {
-            if (ncoveredSection < 16) coveredSection[ncoveredSection++] = near_;
+        char lnear[ 80 ] = "";
+        if (near_) lower(lnear, sizeof lnear, near_);
+        int already = near_ ? lineOfSection(lnear) : 0;
+        if (near_ && already) {
+            say(levelError, lineOfSection(k), where,
+                "unknown section, so its %d entr%s ignored; did you mean [%s]? There is already a [%s] section at line %d: "
+                "move any of these that you want into it", count, count == 1 ? "y is" : "ies are", near_, near_, already);
+        } else if (near_) {
             say(levelError, lineOfSection(k), where, "unknown section, so its %d entr%s ignored; did you mean [%s]?",
                 count, count == 1 ? "y is" : "ies are", near_);
         } else {
@@ -642,7 +640,6 @@ static void checkMissing(const dictionary *d) {
         const char *section = table[i].section;
         char lsection[ 80 ];
         lower(lsection, sizeof lsection, section);
-        if (sectionCovered(section)) continue;
         char list[ 500 ] = "";
         int n = 0, total = 0;
         for (size_t j = i; j < NENTRIES && strcmp(table[j].section, section) == 0; j++) {
@@ -784,6 +781,34 @@ static void crossChecks(const dictionary *d) {
 
 // ---------------------------------------------------------------------------------------------------------------
 
+// Says which lines iniparser can't make anything of (by its rules: blank, a comment, "[...]" and nothing after it, or
+// something before an "="; a line ending in "\" goes on to the next).  Nothing else is checked until they are put right.
+static void reportBadLines(const char *path) {
+    FILE *f = fopen(path, "r");
+    char line[ 2048 ], whole[ 4096 ] = "";
+    int number = 0, bad = 0;
+    while (f != NULL && fgets(line, sizeof line, f)) {
+        number++;
+        char *s = trim(line);
+        size_t n = strlen(s), used = strlen(whole);
+        bool more = n > 0 && s[n - 1] == '\\';
+        if (more) s[--n] = 0;
+        snprintf(whole + used, sizeof whole - used, "%s", s);
+        if (more) continue;
+        char *w = trim(whole);
+        size_t len = strlen(w);
+        bool understood = len == 0 || *w == ';' || *w == '#' || (*w == '[' && w[len - 1] == ']') || (strchr(w, '=') > w);
+        if (!understood) {
+            printf("  fatal:   line %d: not a \"name = value\" or \"[section]\" line (a comment can't follow a section); gpsctl and gpsfeed refuse to start with a file like that\n", number);
+            bad++;
+        }
+        whole[0] = 0;
+    }
+    if (f != NULL) fclose(f);
+    if (bad == 0) printf("  fatal:   it cannot be read as a configuration file (a line too long?); gpsctl and gpsfeed refuse to start with a file like that\n");
+    else printf("  Nothing else is checked until %s put right.\n", bad == 1 ? "that line is" : "those lines are");
+}
+
 extern int validateConfig(const char *path, bool asGpsfeed) {
     forFeed = asGpsfeed;
     printf("Checking %s%s\n", path, asGpsfeed ? " as gpsfeed reads it" : "");
@@ -802,7 +827,7 @@ extern int validateConfig(const char *path, bool asGpsfeed) {
     }
     dictionary *d = iniparser_load(path);
     if (d == NULL) {
-        printf("  fatal:   it has a line that is not \"name = value\" or \"[section]\"; gpsctl and gpsfeed refuse to start with a file like that\n");
+        reportBadLines(path);
         return 1;
     }
     scanFile(path);
