@@ -1,3 +1,13 @@
+2026-12-22 - Phil Randal and Claude - Release 3.1.0
+    gpsctl --validate[=file] and gpsfeed --validate[=file] check a configuration file without using the receiver: unknown or
+        misspelt sections and entries (with the likely real name), entries missing or given twice, bad values and settings that
+        contradict each other.  Each finding says how serious it is; they exit with 1 if there is an error.
+    gpsctl has a new -c, --config=file option (gpsfeed had it already).  -c wins over $GPSCTL_CONF, then /etc/gpsctl.conf, in
+        both programs.
+    gpsfeed checks baud rates strictly: -B must be a standard rate, as for gpsctl, and a bad one in the configuration is
+        warned about and ignored.
+    Update build version to 3.1.0
+
 2026-12-15 - Phil Randal and Claude - Release 3.0.2
     The -vv line "Using gpsfeed's query port (-p ... to use the receiver's own port)" now names the receiver's own port (the port
         in gpsctl.conf), not gpsfeed's query port.  Message only, no behaviour change.
