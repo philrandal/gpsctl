@@ -24,6 +24,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include "confcheck.h"
 #include "dictionary.h"
 #include "iniparser.h"
@@ -142,9 +144,11 @@ static bool checked(const entry *e) {
 // ---------------------------------------------------------------------------------------------------------------
 // The report
 
-typedef enum { levelError, levelWarning, levelNote } level;
+// fatal: the program would stop or refuse to start.  error: something is wrong, but the program carries on (the message says
+// what it does instead).  warning: probably not what was meant.  note: for information.
+typedef enum { levelFatal, levelError, levelWarning, levelNote } level;
 
-static int errors, warnings;
+static int fatals, errors, warnings;
 
 // The findings are collected and printed in the order of the file's lines
 typedef struct { level lv; int line; char text[ 700 ]; int order; } finding;
@@ -163,7 +167,8 @@ static void say(level lv, int line, const char *where, const char *fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(text, sizeof text, fmt, ap);
     va_end(ap);
-    if (lv == levelError) errors++;
+    if (lv == levelFatal) fatals++;
+    else if (lv == levelError) errors++;
     else if (lv == levelWarning) warnings++;
     if (nfound == capFound) {
         capFound = capFound ? capFound * 2 : 64;
@@ -190,7 +195,7 @@ static void printFindings(void) {
     for (size_t i = 0; i < nfound; i++) {
         char place[ 24 ] = "";
         if (found[i].line > 0) snprintf(place, sizeof place, "line %d: ", found[i].line);
-        printf("  %-8s %s%s\n", found[i].lv == levelError ? "error:" : found[i].lv == levelWarning ? "warning:" : "note:",
+        printf("  %-8s %s%s\n", found[i].lv == levelFatal ? "fatal:" : found[i].lv == levelError ? "error:" : found[i].lv == levelWarning ? "warning:" : "note:",
                place, found[i].text);
     }
 }
@@ -469,7 +474,7 @@ static void checkValue(const dictionary *d, const entry *e) {
             if (*text == 0) {
                 if (!e->optional) say(levelError, line, name, "is empty");
             } else if (text[0] != '/') {
-                say(levelError, line, name, "\"%s\" is not an absolute path", text);
+                say(levelError, line, name, "\"%s\" is not an absolute path; it would be used as written, relative to the directory the program runs in", text);
                 vi->bad = true;
             } else if (e->type == tDevicePath && strncmp(text, "/dev/", 5) != 0) {
                 say(levelWarning, line, name, "\"%s\" is not under /dev/, so it is not a serial port", text);
@@ -678,8 +683,9 @@ static void crossChecks(const dictionary *d) {
         if (OK(s, "minimum channels") && OK(s, "maximum channels") && V(s, "minimum channels") > V(s, "maximum channels")) {
             char where[ 100 ];
             snprintf(where, sizeof where, "[%s] minimum channels", s);
-            say(levelError, lineFor(s, "minimum channels"), where, "%d is above maximum channels (%d)",
-                (int) V(s, "minimum channels"), (int) V(s, "maximum channels"));
+            say(levelError, lineFor(s, "minimum channels"), where, "%d is above maximum channels (%d); the defaults (%.0f and %.0f) are used for both",
+                (int) V(s, "minimum channels"), (int) V(s, "maximum channels"),
+                lookup(s, "minimum channels")->def, lookup(s, "maximum channels")->def);
         }
     }
 
@@ -714,7 +720,7 @@ static void crossChecks(const dictionary *d) {
 
     if (OK("gpsctl", "autobaud minimum") && OK("gpsctl", "autobaud maximum") &&
         V("gpsctl", "autobaud minimum") > V("gpsctl", "autobaud maximum"))
-        say(levelError, lineFor("gpsctl", "autobaud minimum"), "[gpsctl] autobaud minimum", "%.0f is above autobaud maximum (%.0f)",
+        say(levelFatal, lineFor("gpsctl", "autobaud minimum"), "[gpsctl] autobaud minimum", "%.0f is above autobaud maximum (%.0f); with -a, gpsctl and gpsfeed refuse to run",
             V("gpsctl", "autobaud minimum"), V("gpsctl", "autobaud maximum"));
 
     // values that are allowed but could never be what was meant...
@@ -781,9 +787,22 @@ static void crossChecks(const dictionary *d) {
 extern int validateConfig(const char *path, bool asGpsfeed) {
     forFeed = asGpsfeed;
     printf("Checking %s%s\n", path, asGpsfeed ? " as gpsfeed reads it" : "");
+    // a file that isn't there, or can't be opened: gpsctl goes on with its defaults, but gpsfeed will not start...
+    struct stat st;
+    const char *why = NULL;
+    if (stat(path, &st) != 0) why = "there is no such file";
+    else if (S_ISDIR(st.st_mode)) {
+        printf("  error:   this is a directory, not a configuration file\n");
+        return 1;
+    } else if (access(path, R_OK) != 0) why = "it cannot be read (no permission?)";
+    if (why) {
+        if (asGpsfeed) printf("  fatal:   %s; gpsfeed refuses to start without it\n", why);
+        else printf("  error:   %s; gpsctl would run on its built-in defaults (gpsfeed refuses to start without it)\n", why);
+        return 1;
+    }
     dictionary *d = iniparser_load(path);
     if (d == NULL) {
-        printf("  error:   cannot read it as a configuration file (is it there, readable, and are its lines like \"name = value\" or \"[section]\"?)\n");
+        printf("  fatal:   it has a line that is not \"name = value\" or \"[section]\"; gpsctl and gpsfeed refuse to start with a file like that\n");
         return 1;
     }
     scanFile(path);
@@ -803,9 +822,13 @@ extern int validateConfig(const char *path, bool asGpsfeed) {
     gpsctlConf = saved;
 
     printFindings();
-    if (errors == 0 && warnings == 0) printf("  No problems found.\n");
-    else printf("  %d error%s, %d warning%s\n", errors, errors == 1 ? "" : "s", warnings, warnings == 1 ? "" : "s");
-    int status = errors ? 1 : 0;
+    if (fatals == 0 && errors == 0 && warnings == 0) printf("  No problems found.\n");
+    else {
+        char fatal[ 32 ] = "";
+        if (fatals > 0) snprintf(fatal, sizeof fatal, "%d fatal, ", fatals);
+        printf("  %s%d error%s, %d warning%s\n", fatal, errors, errors == 1 ? "" : "s", warnings, warnings == 1 ? "" : "s");
+    }
+    int status = (fatals || errors) ? 1 : 0;
     iniparser_freedict(d);
     free(lines);
     free(found);

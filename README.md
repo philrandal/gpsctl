@@ -503,7 +503,7 @@ To view the current u-blox config
  * entries that are missing, which is only a warning, as the default is used.  The `[gpsfeed]` section is not asked for, as
    gpsctl does not use it (some systems never run gpsfeed), but what is there is checked.  `gpsfeed --validate` asks for it instead.
 
- It exits with 1 if there are errors (warnings alone give 0) and 0 otherwise.  It cannot be combined with other options.
+ It exits with 1 if there are errors (warnings alone give 0) and 0 otherwise.  A finding marked `fatal:` means the program would stop or refuse to run; `error:` means something is wrong but it carries on, and the line says what it does instead.  It cannot be combined with other options.
 
  Note: Either BeiDou or Glonass can be configured, but not both at the same time as GPS or Galileo.  If neither GPS nor Galileo are enabled, you can enable both BeiDou and Glonass.  If you try with GPS or Galileo enabled, the [gpsctl] option "prefer beidou to glonass if both enabled" (default: no) will override one of them.
 
