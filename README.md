@@ -328,6 +328,12 @@ there, and `gpsctl -Q` uses it:
   gpsctl processes query at once they see each other's replies.  Tried on a Raspberry Pi 5 with an M8Q: all five queries, a
   refused `--save_config`, and `chronyc tracking` stayed at PPS with sub-microsecond offsets.
 
+### A web status page
+
+[gpsstatus](https://github.com/philrandal/gpsstatus) is a separate project: a small web page showing whether a
+chrony, gpsfeed and gpsctl time server is healthy, with graphs and a sky view. It reads the receiver through
+gpsfeed's query port.
+
 ## Usage
 
     Options for gpsctl:
