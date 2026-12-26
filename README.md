@@ -97,7 +97,7 @@ You can also blame Claude and DeepSeek for making things better or worse, if you
 
 ## A stratum 1 server with chrony and gpsd
 `etc/` holds a working set of files for a Raspberry Pi stratum 1 NTP server: a u-blox M8 on `/dev/ttyAMA0` with its
-PPS signal on `/dev/pps0`, gpsd reading both, and chrony as the time daemon.  They have been run on a Raspberry Pi 5
+PPS signal on `/dev/pps-gps`, gpsd reading both, and chrony as the time daemon.  They have been run on a Raspberry Pi 5
 with Raspberry Pi OS (NetworkManager); other setups may need adjusting.
 
 | file | install to | what it does |
@@ -106,11 +106,12 @@ with Raspberry Pi OS (NetworkManager); other setups may need adjusting.
 | `etc/systemd/system/chrony.service.d/wait-for-network.conf` | `/etc/systemd/system/chrony.service.d/` | starts chrony after `network-online.target` |
 | `etc/systemd/system/gpsd.service.d/override.conf` | `/etc/systemd/system/gpsd.service.d/` | starts gpsd after chrony, and restarts it whenever chrony restarts |
 | `etc/systemd/system/ntp-hw-tune.service` | `/etc/systemd/system/` | sets the CPU governor to `performance`, tries to turn EEE off on `eth0` with `ethtool` (ignored where the driver does not offer that, as on the Pi 5, which needs `dtparam=eee=off` instead: see below) and, on a Pi 5, keeps the RP1's PCIe link out of its L1 low-power state (see below) |
+| `etc/udev/rules.d/10-pps-gps.rules` | `/etc/udev/rules.d/` | names the GPIO PPS device `/dev/pps-gps`, which `chrony.conf` reads |
 | `etc/chrony/chrony.conf` | `/etc/chrony/chrony.conf` | chrony configuration for the GPS and PPS sources |
 | `etc/chrony/chrony.tempcomp` | `/etc/chrony/chrony.tempcomp` | optional temperature-compensation table for the `tempcomp` line in `chrony.conf` (hardware dependent, see below) |
 | `etc/gpsctl.conf` | `/etc/gpsctl.conf` | the receiver settings gpsctl applies at boot and checks against (the variants `gpsctl.conf.default`, `.loose` and `.ublox` are alternatives) |
 | `etc/default/gpsctl` | `/etc/default/gpsctl` | commented-out examples of the options the units pass to gpsctl (`PARAMS`), to the boot check (`CHECK_PARAMS`) and to gpsfeed (`FEED_PARAMS`); the units' own defaults apply until you uncomment one |
-| `etc/default/gpsd` | `/etc/default/gpsd` | gpsd's devices (`/dev/ttyAMA0` and `/dev/pps0`) and options |
+| `etc/default/gpsd` | `/etc/default/gpsd` | gpsd's devices (`/dev/ttyAMA0` and `/dev/pps-gps`) and options |
 | `etc/systemd/system/gpsfeed.service` | `/etc/systemd/system/` | optional: runs `gpsfeed` in place of gpsd (see below) |
 
 Boot order is `ublox-init`, then `chrony`, then `gpsd`.  gpsd must start after chrony because it connects to the SOCK
@@ -122,6 +123,7 @@ To install:
 
     sudo cp etc/systemd/system/*.service /etc/systemd/system/
     sudo cp -r etc/systemd/system/*.service.d /etc/systemd/system/
+    sudo cp etc/udev/rules.d/10-pps-gps.rules /etc/udev/rules.d/
     sudo cp etc/chrony/chrony.conf /etc/chrony/chrony.conf
     sudo cp etc/gpsctl.conf /etc/gpsctl.conf
     sudo cp etc/default/gpsctl etc/default/gpsd /etc/default/
@@ -130,11 +132,11 @@ To install:
     sudo reboot
 
 `ntp-hw-tune` needs `ethtool` installed.  `etc/default/gpsd` runs gpsd with
-`--nowait --badtime --readonly --speed 115200 /dev/ttyAMA0 /dev/pps0`; it replaces the file the gpsd package installs.
+`--nowait --badtime --readonly --speed 115200 /dev/ttyAMA0 /dev/pps-gps`; it replaces the file the gpsd package installs.
 
 ### How `chrony.conf` is arranged
 * Two refclocks: the NMEA time that gpsd passes over `/var/run/chrony.clk.ttyAMA0.sock` (`refid GPS`, `noselect`) only
-  gives the second; the PPS edge, which chrony reads itself from `/dev/pps0` (`refid PPS`, `lock GPS`, `prefer`), gives
+  gives the second; the PPS edge, which chrony reads itself from `/dev/pps-gps` (`refid PPS`, `lock GPS`, `prefer`), gives
   the precision.
 * The PPS source uses `filter 4 minsamples 8 maxsamples 24`: at `poll 2` the four pulses of each poll are median
   filtered, chrony waits for eight measurements before its first update, and the regression window is capped at 24.
@@ -175,7 +177,8 @@ parameter for the Pi 4 and Pi 5 (default on): add `dtparam=eee=off` to `/boot/fi
 kernels may add `ethtool` support for the Pi 5.
 
 **PPS input on a 64-bit Raspberry Pi.**  The receiver's time pulse (TIMEPULSE) output goes to GPIO 18 (pin 12 on the header),
-and the kernel's `pps-gpio` driver turns it into `/dev/pps0`, which chrony reads.  Put the overlay in
+and the kernel's `pps-gpio` driver turns it into a `/dev/ppsN` device (usually `/dev/pps0`, but the number
+is not fixed), which chrony reads as `/dev/pps-gps`.  Put the overlay in
 `/boot/firmware/config.txt` and reboot.  Model filters keep one entry per board, so the same SD card can move between
 the 64-bit boards:
 
@@ -196,7 +199,7 @@ the 64-bit boards:
 
 18 is the default pin for both overlays.  `pps-rp1` adds a Schmitt trigger input (`schmitt-trigger`), pull resistor flags
 and an optional echo output (`echo`, `echo-pin`, `echo-ms`) that re-emits each pulse, handy for measuring the delay with
-an oscilloscope.  Check with `sudo ppstest /dev/pps0` (from the `pps-tools` package): it should show one assert per
+an oscilloscope.  Check with `sudo ppstest /dev/pps-gps` (from the `pps-tools` package): it should show one assert per
 second.  The filters and parameter names come from Raspberry Pi's documentation (the `config.txt` page and
 `/boot/firmware/overlays/README` on the Pi); only `pps-rp1,pin=18` has been run by the author, so the `pps-gpio` entries
 are untested.
