@@ -983,8 +983,14 @@ static slReturn parseQuery(void* ptrArg, int intArg, const optionDef_slOptions* 
         }
     }
 
-    // if we get here then we have a bogus query type...
-    return parseMsgHelper(ERR_ROOT, def, "the specified %s (\"%s\") is not a valid query type", def->argName, arg);
+    // if we get here then we have a bogus query type, so say what the good ones are...
+    char valid[100] = "";
+    size_t count = ARRAY_SIZE(queryDefs);
+    for (size_t i = 0; i < count; i++) {
+        const char* sep = (i == 0) ? "" : (i == count - 1) ? " or " : ", ";
+        snprintf(valid + strlen(valid), sizeof(valid) - strlen(valid), "%s%s", sep, queryDefs[i].name);
+    }
+    return parseMsgHelper(ERR_ROOT, def, "the specified %s (\"%s\") is not a valid query type (use %s)", def->argName, arg, valid);
 }
 
 
