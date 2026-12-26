@@ -1,8 +1,10 @@
-Unreleased - Phil Randal and Claude
+2026-12-26 - Phil Randal and Claude - Release 3.1.1
+    An unknown -Q query type is now answered with the list of valid ones.
     chrony.conf and /etc/default/gpsd read PPS from /dev/pps-gps, which the new udev rule
         etc/udev/rules.d/10-pps-gps.rules points at the GPIO PPS device.  /dev/ppsN numbers
         depend on load order, and on a Raspberry Pi 5 the Ethernet PTP clock has one too.
     Install the rule along with those files: without it /dev/pps-gps does not exist.
+    Update build version to 3.1.1
 
 2026-12-22 - Phil Randal and Claude - Release 3.1.0
     gpsctl --validate[=file] and gpsfeed --validate[=file] check a configuration file without using the receiver: unknown or
