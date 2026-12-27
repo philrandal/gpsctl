@@ -97,6 +97,8 @@ struct clientData_slOptions {
     int fdPort;
     bool ubxSynchronized;
     bool nmeaApplied;
+    bool nmeaGiven;      // -n was on the command line
+    bool queryPort;      // the open port is gpsfeed's query port
     bool sharedPort;
     bool feedPort;      // the port is gpsfeed's query port, chosen automatically for a -Q-only command line
     bool validate;      // --validate: check a configuration file, and touch nothing else
@@ -1024,6 +1026,8 @@ static slReturn parseCount(void* ptrArg, int intArg, const optionDef_slOptions* 
 // at is a pty made by root, not some other device.
 static slReturn chooseFeedPort(clientData_slOptions* cd, const state_slOptions* state) {
 
+    cd->nmeaGiven = hasShortOption_slOptions('n', state);
+
     if (hasShortOption_slOptions('p', state))
         return makeOkReturn();
 
@@ -1436,7 +1440,8 @@ static slReturn applyNMEASetting(clientData_slOptions* cd) {
         return makeOkReturn();
 
     // gpsfeed's query port only passes polls, so the receiver's NMEA setting stays as it is...
-    if (cd->feedPort) {
+    // However the port was chosen, -p included; an explicit -n is still sent, and refused there...
+    if (cd->queryPort && !cd->nmeaGiven) {
         if (cd->verbosity >= 3) printf("%s\n", "Leaving the GPS's NMEA setting alone, as gpsfeed's query port is used...");
         return makeOkReturn();
     }
@@ -1818,6 +1823,7 @@ static slReturn openSerialPort(const psloConfig* config) {
     // another process using the port (gpsd, say) answers our polls and changes the port's speed, so what we see
     // can't be trusted; refuse unless told otherwise.  gpsfeed's query port is taken in turns instead (see below)...
     bool queryPort = isQueryPort(cd->port);
+    cd->queryPort = queryPort;
     if (!cd->sharedPort && !queryPort) {
         slReturn shResp = checkSerialPortNotShared(cd->port);
         if (isErrorReturn(shResp))
