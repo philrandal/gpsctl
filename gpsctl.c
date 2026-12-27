@@ -1433,6 +1433,12 @@ static slReturn applyNMEASetting(clientData_slOptions* cd) {
     if (cd->nmeaApplied)
         return makeOkReturn();
 
+    // gpsfeed's query port only passes polls, so the receiver's NMEA setting stays as it is...
+    if (cd->feedPort) {
+        if (cd->verbosity >= 3) printf("%s\n", "Leaving the GPS's NMEA setting alone, as gpsfeed's query port is used...");
+        return makeOkReturn();
+    }
+
     slReturn resp = ubxSetNMEAData(cd->fdPort, cd->verbosity, cd->nmea);
     if (isErrorReturn(resp))
         return makeErrorFmtMsgReturn(ERR_CAUSE(resp), "failed to turn NMEA data %s", cd->nmea ? "on" : "off");
