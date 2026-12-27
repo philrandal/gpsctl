@@ -58,6 +58,8 @@
 #include <unistd.h>
 #include <math.h>
 #include <sys/stat.h>
+#include <sys/file.h>
+#include <time.h>
 #include "sl_return.h"
 #include "sl_options.h"
 #include "sl_general.h"
@@ -1302,7 +1304,7 @@ static slReturn actionAutoBaud(const optionDef_slOptions* defs, const psloConfig
         unsigned int reported = 0;
         slReturn gbResp = ubxGetUartBaudRate(cd->fdPort, &reported);
         if (isErrorReturn(gbResp)) {
-            if (V1) printf("Warning: could not confirm the detected baud rate with the receiver.\n");
+            if (V1) fprintf(stderr, "Warning: could not confirm the detected baud rate with the receiver.\n");
             if (V2) printReturn(gbResp, true, false);
             freeReturn(gbResp);
         }
@@ -1774,13 +1776,44 @@ static slReturn  actionQuiet(const optionDef_slOptions* defs, const psloConfig* 
 // Opens the port named by cd->port and puts it into raw 8N1 mode, so that no echo, canonical processing, or line
 // editing gets between us and the protocols.  If no baud rate was specified, the port's current rate is kept: that is
 // best-effort, so that an autobaud run can still proceed if the current rate is unusual.
+// True if the given port is gpsfeed's query port ([gpsfeed] query port in gpsctl.conf), however it was named.
+static bool isQueryPort(const char* port) {
+    const char* query = iniparser_getstring(gpsctlConf, "gpsfeed:query port", NULL);
+    if ((query == NULL) || (*query == '\0')) return false;
+    char* a = realpath(port, NULL);
+    char* b = realpath(query, NULL);
+    bool same = (a != NULL) && (b != NULL) && (strcmp(a, b) == 0);
+    free(a);
+    free(b);
+    return same;
+}
+
+
+// Programs talking to gpsfeed's query port at the same time would read each other's replies, so each one locks it and
+// the next waits its turn.  The lock goes when the port is closed.  A holder that never lets go (an echo, say) is only
+// waited for so long, and then we carry on without the lock.
+#define QUERY_LOCK_WAIT_MS 5000
+static void lockQueryPort(int fd, const char* port) {
+    struct timespec pause = {0, 50 * 1000000L};
+    for (int waited = 0; flock(fd, LOCK_EX | LOCK_NB) != 0; waited += 50) {
+        if (waited >= QUERY_LOCK_WAIT_MS) {
+            fprintf(stderr, "Note: gpsfeed's query port \"%s\" is still in use after %d s; carrying on anyway\n",
+                    port, QUERY_LOCK_WAIT_MS / 1000);
+            return;
+        }
+        nanosleep(&pause, NULL);
+    }
+}
+
+
 static slReturn openSerialPort(const psloConfig* config) {
 
     clientData_slOptions* cd = config->clientData;
 
     // another process using the port (gpsd, say) answers our polls and changes the port's speed, so what we see
-    // can't be trusted; refuse unless told otherwise...
-    if (!cd->sharedPort) {
+    // can't be trusted; refuse unless told otherwise.  gpsfeed's query port is taken in turns instead (see below)...
+    bool queryPort = isQueryPort(cd->port);
+    if (!cd->sharedPort && !queryPort) {
         slReturn shResp = checkSerialPortNotShared(cd->port);
         if (isErrorReturn(shResp))
             return shResp;
@@ -1790,6 +1823,9 @@ static slReturn openSerialPort(const psloConfig* config) {
     int fdPort = open(cd->port, O_RDWR | O_NOCTTY | O_NONBLOCK);
     if (fdPort < 0)
         return makeErrorFmtMsgReturn(ERR_ROOT, "can't open \"%s\": %s", cd->port, strerror(errno));
+
+    // wait for our turn before reading or setting anything...
+    if (queryPort) lockQueryPort(fdPort, cd->port);
 
     // stuff our file descriptor in place...
     cd->fdPort = fdPort;
@@ -1850,7 +1886,7 @@ static slReturn actionSetup(const optionDef_slOptions* defs, const psloConfig* c
         cd->port = iniparser_getstring(gpsctlConf, "gpsctl:port", "/dev/serial0");
         slReturn vsd = verifySerialDevice(cd->port);
         if (isErrorReturn(vsd)) {
-            printf("Error: device \"%s\" is not a terminal\n", cd->port);
+            fprintf(stderr, "Error: device \"%s\" is not a terminal\n", cd->port);
             exit(EXIT_FAILURE);
         }
     }
@@ -1858,7 +1894,7 @@ static slReturn actionSetup(const optionDef_slOptions* defs, const psloConfig* c
     // first we try opening the device for the port...
     slReturn openResp = openSerialPort(config);
     if (isErrorReturn(openResp)) {
-        printf("Error: %s\n", getReturnMsg(openResp));
+        fprintf(stderr, "Error: %s\n", getReturnMsg(openResp));
         exit(1);
     }
     freeReturn(openResp);

@@ -1,3 +1,10 @@
+Unreleased - Phil Randal and Claude
+    gpsctl writes its error messages, "Caused:" lines and remaining warnings to standard
+        error instead of standard output, as gpsfeed does.  A script that looks for them on
+        standard output needs 2>&1.
+    Two gpsctls using gpsfeed's query port at once no longer read each other's replies: each
+        locks the port and the next waits its turn (up to 5 seconds, then carries on).
+
 2026-12-27 - Phil Randal and Claude - Release 3.1.2
     gpsctl -Q and --check_timing no longer fail with a NAK through gpsfeed's query port when
         the NMEA setting in gpsctl.conf differs from the receiver's: the setting is left

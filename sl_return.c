@@ -204,7 +204,8 @@ extern void printReturn( slReturn value, bool includeCaused, bool includeDebug )
         cur = longRec ? ((longRecord*) cur)->error.cause : NULL;  // only long-form records have an error block
     }
 
-    // now print from the root cause back out to the outermost error...
+    // now print from the root cause back out to the outermost error, on stderr, after anything already on stdout...
+    fflush( stdout );
     for( size_t k = count; k > 0; k-- ) {
         slReturn cur = chain[k - 1];
         bool root = (k == count);
@@ -217,9 +218,9 @@ extern void printReturn( slReturn value, bool includeCaused, bool includeDebug )
         errInfo err = longRec ? ((longRecord*) cur)->error : NOERR;
         char* prefix = root ? (isErrorReturn( cur ) ? "Error: " : "") : "   Caused: ";
         if( includeDebug && isErrorReturn( cur ) )
-            printf( "%s%s  (%s:%s:%u)\n", prefix, msg, err.fileName, err.functionName, (unsigned) err.lineNumber );
+            fprintf( stderr, "%s%s  (%s:%s:%u)\n", prefix, msg, err.fileName, err.functionName, (unsigned) err.lineNumber );
         else
-            printf( "%s%s\n", prefix, msg );
+            fprintf( stderr, "%s%s\n", prefix, msg );
     }
     free( chain );
 }
