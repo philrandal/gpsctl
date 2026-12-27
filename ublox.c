@@ -1341,7 +1341,7 @@ extern slReturn ubxConfigSatellites(int fdPort, int verbosity) {
     slReturn nmeaVerResp = ubxConfigNMEAVersion(fdPort, verbosity, (uint8_t) nmeaver);
     if (isErrorReturn(nmeaVerResp)) {
         if (verbosity >= 1)
-            printf("Warning: problem configuring NMEA version: %s\n", getReturnMsg(nmeaVerResp));
+            fprintf(stderr, "Warning: problem configuring NMEA version: %s\n", getReturnMsg(nmeaVerResp));
         freeReturn(nmeaVerResp);
     }
 
@@ -1536,7 +1536,7 @@ extern slReturn ubxConfigForTiming(int fdPort, int verbosity) {
                                 getConfigBool(timingNmeaMsgs[i].key, timingNmeaMsgs[i].def));
         if (isErrorReturn(resp)) {
             if (verbosity >= 1)
-                printf("Warning: problem configuring NMEA message output for timing: %s\n", getReturnMsg(resp));
+                fprintf(stderr, "Warning: problem configuring NMEA message output for timing: %s\n", getReturnMsg(resp));
             freeReturn(resp);
         }
     }
@@ -2577,7 +2577,7 @@ extern slReturn ubxSetNMEAData(int fdPort, int verbosity, bool nmeaOn) {
         return makeOkReturn();
     }
     else {
-        if (verbosity >= 1) printf("Failed to change GPS UART configuration to turn NMEA data %s...\n", onoff);
+        if (verbosity >= 1) fprintf(stderr, "Failed to change GPS UART configuration to turn NMEA data %s...\n", onoff);
         return makeErrorFmtMsgReturn(ERR_CAUSE(ackResp), "failed to change GPS UART configuration to turn NMEA data %s: %s", onoff, getReturnMsg(ackResp));
     }
 }
