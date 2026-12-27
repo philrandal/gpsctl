@@ -1792,11 +1792,16 @@ static bool isQueryPort(const char* port) {
 // Programs talking to gpsfeed's query port at the same time would read each other's replies, so each one locks it and
 // the next waits its turn.  The lock goes when the port is closed.  A holder that never lets go (an echo, say) is only
 // waited for so long, and then we carry on without the lock.
+// It is tried every couple of milliseconds: a program run over and over leaves only a few between one run letting
+// go and the next taking the lock, and a waiter that looks less often than that can miss every one.
 #define QUERY_LOCK_WAIT_MS 5000
+#define QUERY_LOCK_RETRY_MS 2
 static void lockQueryPort(int fd, const char* port) {
-    struct timespec pause = {0, 50 * 1000000L};
-    for (int waited = 0; flock(fd, LOCK_EX | LOCK_NB) != 0; waited += 50) {
-        if (waited >= QUERY_LOCK_WAIT_MS) {
+    struct timespec pause = {0, QUERY_LOCK_RETRY_MS * 1000000L}, start, now;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    while (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        if ((now.tv_sec - start.tv_sec) * 1000 + (now.tv_nsec - start.tv_nsec) / 1000000 >= QUERY_LOCK_WAIT_MS) {
             fprintf(stderr, "Note: gpsfeed's query port \"%s\" is still in use after %d s; carrying on anyway\n",
                     port, QUERY_LOCK_WAIT_MS / 1000);
             return;
