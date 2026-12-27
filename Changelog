@@ -1,7 +1,8 @@
-Unreleased - Phil Randal and Claude
+2026-12-27 - Phil Randal and Claude - Release 3.1.2
     gpsctl -Q and --check_timing no longer fail with a NAK through gpsfeed's query port when
         the NMEA setting in gpsctl.conf differs from the receiver's: the setting is left
         alone there, as the query port only passes polls.
+    Update build version to 3.1.2
 
 2026-12-26 - Phil Randal and Claude - Release 3.1.1
     An unknown -Q query type is now answered with the list of valid ones.
