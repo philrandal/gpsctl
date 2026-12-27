@@ -1,3 +1,8 @@
+Unreleased - Phil Randal and Claude
+    gpsctl -Q and --check_timing no longer fail with a NAK through gpsfeed's query port when
+        the NMEA setting in gpsctl.conf differs from the receiver's: the setting is left
+        alone there, as the query port only passes polls.
+
 2026-12-26 - Phil Randal and Claude - Release 3.1.1
     An unknown -Q query type is now answered with the list of valid ones.
     chrony.conf and /etc/default/gpsd read PPS from /dev/pps-gps, which the new udev rule
