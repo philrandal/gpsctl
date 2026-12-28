@@ -99,6 +99,7 @@ struct clientData_slOptions {
     bool nmeaApplied;
     bool nmeaGiven;      // -n was on the command line
     bool queryPort;      // the open port is gpsfeed's query port
+    bool queryBusy;      // gpsfeed's query port was held by someone else for too long
     bool sharedPort;
     bool feedPort;      // the port is gpsfeed's query port, chosen automatically for a -Q-only command line
     bool validate;      // --validate: check a configuration file, and touch nothing else
@@ -1740,6 +1741,10 @@ static slReturn  actionEcho(const optionDef_slOptions* defs, const psloConfig* c
     clientData_slOptions* cd = config->clientData;
     echoState echo = { .n = 0 };
 
+    // an echo of nothing is a puzzle, so say why it may be one...
+    if (cd->nmea == 0 && !cd->nmeaGiven)
+        fprintf(stderr, "Note: [NMEA] enabled = false in the configuration, so there may be no NMEA to echo\n");
+
     // make sure NMEA data is enabled before we try to echo it (best effort)...
     applyNMEASettingBestEffort(cd);
 
@@ -1796,23 +1801,22 @@ static bool isQueryPort(const char* port) {
 
 // Programs talking to gpsfeed's query port at the same time would read each other's replies, so each one locks it and
 // the next waits its turn.  The lock goes when the port is closed.  A holder that never lets go (an echo, say) is only
-// waited for so long, and then we carry on without the lock.
+// waited for so long, and then we give up: two readers would each get only some of the bytes, and spoil both.
 // It is tried every couple of milliseconds: a program run over and over leaves only a few between one run letting
 // go and the next taking the lock, and a waiter that looks less often than that can miss every one.
 #define QUERY_LOCK_WAIT_MS 5000
 #define QUERY_LOCK_RETRY_MS 2
-static void lockQueryPort(int fd, const char* port) {
+static bool lockQueryPort(int fd) {
     struct timespec pause = {0, QUERY_LOCK_RETRY_MS * 1000000L}, start, now;
     clock_gettime(CLOCK_MONOTONIC, &start);
     while (flock(fd, LOCK_EX | LOCK_NB) != 0) {
         clock_gettime(CLOCK_MONOTONIC, &now);
         if ((now.tv_sec - start.tv_sec) * 1000 + (now.tv_nsec - start.tv_nsec) / 1000000 >= QUERY_LOCK_WAIT_MS) {
-            fprintf(stderr, "Note: gpsfeed's query port \"%s\" is still in use after %d s; carrying on anyway\n",
-                    port, QUERY_LOCK_WAIT_MS / 1000);
-            return;
+            return false;
         }
         nanosleep(&pause, NULL);
     }
+    return true;
 }
 
 
@@ -1836,7 +1840,12 @@ static slReturn openSerialPort(const psloConfig* config) {
         return makeErrorFmtMsgReturn(ERR_ROOT, "can't open \"%s\": %s", cd->port, strerror(errno));
 
     // wait for our turn before reading or setting anything...
-    if (queryPort) lockQueryPort(fdPort, cd->port);
+    if (queryPort && !lockQueryPort(fdPort)) {
+        close(fdPort);
+        cd->queryBusy = true;
+        return makeErrorFmtMsgReturn(ERR_ROOT, "gpsfeed's query port \"%s\" is still in use after %d s (by an echo, perhaps); "
+                                     "try again later", cd->port, QUERY_LOCK_WAIT_MS / 1000);
+    }
 
     // stuff our file descriptor in place...
     cd->fdPort = fdPort;
@@ -1886,6 +1895,8 @@ static slReturn actionSetup(const optionDef_slOptions* defs, const psloConfig* c
                        iniparser_getstring(gpsctlConf, "gpsctl:port", "/dev/serial0"));
             return makeOkReturn();
         }
+        // a busy query port means gpsfeed is running, so its receiver's port is not for us either...
+        if (cd->queryBusy) return feedResp;
         fprintf(stderr, "Note: gpsfeed's query port \"%s\" could not be used (%s); using the receiver's own port\n",
                 cd->port, getReturnMsg(feedResp));
         freeReturn(feedResp);

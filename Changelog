@@ -1,3 +1,16 @@
+2026-12-28 - Phil Randal and Claude - Release 3.1.4
+    etc/chrony/chrony.conf and etc/gpsctl.conf: 4 time pulses a second (they must be installed
+        together).
+    etc/gpsctl.conf turns NMEA off, for gpsfeed with source = ubx; set enabled = true under
+        [NMEA] to use gpsd.
+    gpsfeed -a with source = ubx no longer waits and logs "no receiver data found" at start-up
+        when NMEA is off: it polls the receiver once at the expected rate.
+    A query that finds gpsfeed's query port still in use after 5 s (by gpsctl -e, say) now fails,
+        instead of reading alongside and spoiling both.
+    gpsctl -e says when NMEA is turned off in the configuration.
+    Added usr/local/bin/ntpheat.py and etc/systemd/system/ntpheat.service (optional) to hold the
+        CPU temperature steady; adapted from NTPsec's ntpheat.
+
 2026-12-27 - Phil Randal and Claude - Release 3.1.3
     gpsctl writes its error messages, "Caused:" lines and remaining warnings to standard
         error instead of standard output, as gpsfeed does.  A script that looks for them on
