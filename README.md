@@ -349,6 +349,26 @@ there, and `gpsctl -Q` uses it:
 chrony, gpsfeed and gpsctl time server is healthy, with graphs and a sky view. It reads the receiver through
 gpsfeed's query port.
 
+### Keeping the CPU temperature steady (ntpheat, optional)
+
+The frequency of the Pi's crystal changes with its temperature.  `ntpheat.py` does just enough busy work to hold the CPU
+at a set temperature, so that it moves less.  It is adapted from `contrib/ntpheat` in [NTPsec](https://github.com/ntpsec/ntpsec)
+(BSD 2-Clause).  It needs `python3`, and nothing else here depends on it.
+
+    sudo install -m 755 usr/local/bin/ntpheat.py /usr/local/bin/
+    sudo cp etc/systemd/system/ntpheat.service /etc/systemd/system/
+    sudo systemctl daemon-reload
+    sudo systemctl enable --now ntpheat
+
+* The unit holds 57 °C (`-t 57`).  Choose a temperature a few degrees above what your Pi settles at without it: it can
+  only add heat, so below that it does nothing.  Check with `cat /sys/class/thermal/thermal_zone0/temp` (thousandths of
+  a degree), then change `-t` with `sudo systemctl edit --full ntpheat`.
+* It runs 3 copies on CPUs 1 to 3 at the lowest priority (`-c`, `--cpus`), leaving CPU 0 to chrony, which
+  `chrony.service.d/cpu.conf` pins there.  `-w` sets how long it sleeps.
+* It costs power and runs the Pi warmer.
+* Measured on the author's Pi 5 (idle 48 °C, held at 57 °C): PPS jitter fell from about 400 ns to about 285 ns and the
+  frequency varied less; the RMS offset did not change.  Your case, cooling and room will give different figures.
+
 ## Usage
 
     Options for gpsctl:

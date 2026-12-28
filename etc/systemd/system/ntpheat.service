@@ -1,0 +1,11 @@
+[Unit]
+Description=Hold the CPU temperature steady (ntpheat)
+
+[Service]
+ExecStart=/usr/local/bin/ntpheat.py -t 57
+Restart=on-failure
+RestartSec=10
+DynamicUser=yes
+
+[Install]
+WantedBy=multi-user.target
