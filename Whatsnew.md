@@ -1,6 +1,21 @@
-# What's new since v1.22 (up to 3.1.0)
+# What's new since v1.22 (up to 3.1.4)
 
-This covers everything after v1.22 (2026-10-27): releases 1.23 to 3.1.0 (2026-12-22). The Changelog has the full detail.
+This covers everything after v1.22 (2026-10-27): releases 1.23 to 3.1.4 (2026-12-28). The Changelog has the full detail.
+
+## New in 3.1.4
+- **Before you upgrade**
+  - **4 time pulses a second.** The example `chrony.conf` and `gpsctl.conf` now go together: install both or neither.
+  - **The example `gpsctl.conf` turns NMEA off**, for gpsfeed with `source = ubx`. **gpsd users must set `enabled = true` under `[NMEA]`**, as the gpsd setup is read-only.
+- **gpsfeed starts without a wait when NMEA is off.** With `source = ubx`, `-a` polls the receiver once instead of listening in vain for about 13 seconds.
+- **A busy query port is now an error.** A query that cannot get gpsfeed's query port within 5 seconds (during `gpsctl -e`, say) fails instead of reading alongside and garbling both.
+- **`gpsctl -e` says when NMEA is turned off** in the configuration.
+- **ntpheat (optional).** `ntpheat.py` and its systemd unit hold the CPU temperature steady. It is adapted from NTPsec's `ntpheat`.
+
+## New in 3.1.1 to 3.1.3
+- **Errors and warnings go to standard error (3.1.3).** A script that looks for them on standard output needs `2>&1`.
+- **PPS is read from `/dev/pps-gps` (3.1.1).** Install `etc/udev/rules.d/10-pps-gps.rules` along with the new `chrony.conf` and `/etc/default/gpsd`, or the device will not exist.
+- **Queries through gpsfeed are more reliable.** Queries take turns at the query port (3.1.3), and a different NMEA setting in `gpsctl.conf` no longer causes a NAK there (3.1.2, and with `-p` in 3.1.3).
+- **An unknown `-Q` type now lists the valid ones (3.1.1).**
 
 ## New in 3.1.0
 - **`--validate[=file]` in gpsctl and gpsfeed.** It checks a configuration file without using the receiver.
