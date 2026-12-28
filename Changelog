@@ -1,4 +1,4 @@
-Unreleased - Phil Randal and Claude
+2026-12-28 - Phil Randal and Claude - Release 3.1.4
     etc/chrony/chrony.conf and etc/gpsctl.conf: 4 time pulses a second (they must be installed
         together).
     etc/gpsctl.conf turns NMEA off, for gpsfeed with source = ubx; set enabled = true under
