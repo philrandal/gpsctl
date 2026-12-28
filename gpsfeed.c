@@ -113,7 +113,8 @@ static void printHelp( void ) {
 "\n"
 "  -a, --autobaud       find the receiver's rate: listen at -B (or \"baud rate\") first, then at the other rates between\n"
 "                       [gpsctl] autobaud minimum and maximum, at the start and whenever the data turns\n"
-"                       garbled (it only listens; nothing is sent while looking)\n"
+"                       garbled (it listens; with source = ubx, one poll is sent\n"
+"                       at the first rate at the start)\n"
 "  -B, --baud=RATE      serial rate of the receiver (default: \"baud rate\" in\n"
 "                       gpsctl.conf, else 115200); with -a, the first rate tried\n"
 "  -c, --config=FILE    configuration file (default $GPSCTL_CONF, else /etc/gpsctl.conf)\n"
@@ -490,10 +491,12 @@ static void handleBytes( feed *s, const uint8_t *buf, ssize_t n, const struct ti
     }
 }
 
-// ---- finding the receiver's baud rate (-a): listen only, nothing is sent ----------------------------------------------
+// ---- finding the receiver's baud rate (-a): listen, sending at most one poll ------------------------------------------
 // gpsctl learned the hard way that every request sent at a wrong rate makes frame errors, and after about 100 of them the
 // receiver switches its UART receiver off for minutes.  So gpsfeed only listens: a rate is accepted when a
 // checksum-valid NMEA sentence or UBX frame comes through at it.
+// One exception: with source = ubx the receiver may have NMEA off and say nothing until asked, so a start-up search sends
+// one read-only poll (NAV-PVT's rate) at the first, expected, rate only.
 
 typedef struct { char line[256]; size_t len; bool overflow; ubxParser ubx; } detector;
 
@@ -511,10 +514,11 @@ static bool detectByte( detector *d, uint8_t c ) {
     return false;
 }
 
-static bool listenAtRate( int fd, int baud, int ms ) {
+static bool listenAtRate( int fd, int baud, int ms, bool poll1 ) {
     slReturn r = setTermOptionsBaud( fd, baud );
     if( isErrorReturn( r ) ) return false;
     flushRx( fd );
+    if( poll1 ) sendPvtRatePoll( fd );
     detector d;
     memset( &d, 0, sizeof d );
     double end = now_mono() + ms / 1000.0;
@@ -531,17 +535,17 @@ static bool listenAtRate( int fd, int baud, int ms ) {
 
 // Tries `first` (if above 0), then the standard rates from maxBaud down to minBaud.  Returns the rate that has valid data
 // (the port is left at it), or 0 (the port is left at the last rate tried).
-static int findRate( int fd, int first, int minBaud, int maxBaud ) {
+static int findRate( int fd, int first, int minBaud, int maxBaud, bool poll1 ) {
     static const int rates[] = { 921600, 460800, 230400, 115200, 57600, 38400, 19200, 9600, 4800 };
     if( first > 0 ) {
         if( verbose ) fprintf( stderr, "gpsfeed: listening at %d baud\n", first );
-        if( listenAtRate( fd, first, 1500 ) ) return first;
+        if( listenAtRate( fd, first, 1500, poll1 ) ) return first;
     }
     for( size_t i = 0; i < sizeof rates / sizeof rates[0] && !stopping; i++ ) {
         int b = rates[i];
         if( b == first || b < minBaud || b > maxBaud || getBaudRateCookie( b ) < 0 ) continue;
         if( verbose ) fprintf( stderr, "gpsfeed: listening at %d baud\n", b );
-        if( listenAtRate( fd, b, 1500 ) ) return b;
+        if( listenAtRate( fd, b, 1500, false ) ) return b;
     }
     return 0;
 }
@@ -758,7 +762,7 @@ int main( int argc, char **argv ) {
         if( openFailed ) fprintf( stderr, "gpsfeed: %s opened again\n", port );
         openFailed = false;
         if( autobaud ) {
-            int found = findRate( fd, curBaud, minBaud, maxBaud );
+            int found = findRate( fd, curBaud, minBaud, maxBaud, s.useUbx );
             if( found ) {
                 fprintf( stderr, "gpsfeed: receiver found at %d baud%s\n", found, found != baud ? " (not the expected rate)" : "" );
                 curBaud = found;
@@ -775,7 +779,7 @@ int main( int argc, char **argv ) {
         while( !stopping ) {
             if( s.autobaud && garbled( &s ) && now_mono() >= nextSweep ) {
                 fprintf( stderr, "gpsfeed: data at %d baud is not valid NMEA or UBX; searching for the receiver's rate\n", curBaud );
-                int found = findRate( fd, curBaud, minBaud, maxBaud );
+                int found = findRate( fd, curBaud, minBaud, maxBaud, false );   // (known wrong rate: no poll)
                 if( found ) {
                     fprintf( stderr, "gpsfeed: receiver found at %d baud\n", found );
                     curBaud = found;
@@ -856,5 +860,5 @@ int main( int argc, char **argv ) {
 //  - the leap indicator comes from UBX-NAV-TIMELS (M8, 24-byte body), polled every 30 s and trusted for 2 minutes;
 //    if the receiver does not answer, leap stays 0.  Whether chrony uses it depends on the source being selected
 //    (here it is noselect and leapseclist in chrony.conf still applies).
-//  - -a only listens; it follows the receiver to whatever rate it finds and does not set it back (ublox-init does that
+//  - -a does not configure the receiver; it follows the receiver to whatever rate it finds and does not set it back (ublox-init does that
 //    at the next boot).

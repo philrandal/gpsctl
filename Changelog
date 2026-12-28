@@ -1,3 +1,11 @@
+Unreleased - Phil Randal and Claude
+    etc/chrony/chrony.conf and etc/gpsctl.conf: 4 time pulses a second (they must be installed
+        together).
+    etc/gpsctl.conf turns NMEA off, for gpsfeed with source = ubx; set enabled = true under
+        [NMEA] to use gpsd.
+    gpsfeed -a with source = ubx no longer waits and logs "no receiver data found" at start-up
+        when NMEA is off: it polls the receiver once at the expected rate.
+
 2026-12-27 - Phil Randal and Claude - Release 3.1.3
     gpsctl writes its error messages, "Caused:" lines and remaining warnings to standard
         error instead of standard output, as gpsfeed does.  A script that looks for them on

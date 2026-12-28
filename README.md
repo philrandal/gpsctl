@@ -104,6 +104,7 @@ with Raspberry Pi OS (NetworkManager); other setups may need adjusting.
 |---|---|---|
 | `etc/systemd/system/ublox-init.service` | `/etc/systemd/system/` | runs gpsctl at boot, before chrony and gpsd, with options from `/etc/default/gpsctl`, then checks the timing setup and logs the result (`journalctl -u ublox-init`) |
 | `etc/systemd/system/chrony.service.d/wait-for-network.conf` | `/etc/systemd/system/chrony.service.d/` | starts chrony after `network-online.target` |
+| `etc/systemd/system/chrony.service.d/cpu.conf` | `/etc/systemd/system/chrony.service.d/` | keeps chrony on CPU 0 |
 | `etc/systemd/system/gpsd.service.d/override.conf` | `/etc/systemd/system/gpsd.service.d/` | starts gpsd after chrony, and restarts it whenever chrony restarts |
 | `etc/systemd/system/ntp-hw-tune.service` | `/etc/systemd/system/` | sets the CPU governor to `performance`, tries to turn EEE off on `eth0` with `ethtool` (ignored where the driver does not offer that, as on the Pi 5, which needs `dtparam=eee=off` instead: see below) and, on a Pi 5, keeps the RP1's PCIe link out of its L1 low-power state (see below) |
 | `etc/udev/rules.d/10-pps-gps.rules` | `/etc/udev/rules.d/` | names the GPIO PPS device `/dev/pps-gps`, which `chrony.conf` reads |
@@ -118,6 +119,9 @@ Boot order is `ublox-init`, then `chrony`, then `gpsd`.  gpsd must start after c
 refclock socket that chrony creates, and `PartOf=chrony.service` makes systemd restart gpsd whenever chrony is restarted
 so that it reconnects to the new socket.  `After=network-online.target` only waits if a wait-online service is
 enabled (`NetworkManager-wait-online` on Raspberry Pi OS, or `systemd-networkd-wait-online`).
+
+**The shipped `gpsctl.conf` turns NMEA off**, which suits `gpsfeed` with `source = ubx`.  gpsd is run read-only, so it
+cannot ask for UBX messages itself: to use gpsd, set `enabled = true` under `[NMEA]` before installing.
 
 To install:
 
@@ -135,10 +139,14 @@ To install:
 `--nowait --badtime --readonly --speed 115200 /dev/ttyAMA0 /dev/pps-gps`; it replaces the file the gpsd package installs.
 
 ### How `chrony.conf` is arranged
-* Two refclocks: the NMEA time that gpsd passes over `/var/run/chrony.clk.ttyAMA0.sock` (`refid GPS`, `noselect`) only
+* Two refclocks: the time that `gpsfeed` or gpsd passes over `/var/run/chrony.clk.ttyAMA0.sock` (`refid GPS`, `noselect`) only
   gives the second; the PPS edge, which chrony reads itself from `/dev/pps-gps` (`refid PPS`, `lock GPS`, `prefer`), gives
   the precision.
-* The PPS source uses `filter 4 minsamples 8 maxsamples 24`: at `poll 2` the four pulses of each poll are median
+* The receiver gives 4 pulses a second (`Locked pulse period = 250000` and `Locked pulse length = 125000` in
+  `gpsctl.conf`, `rate 4 dpoll -2` in `chrony.conf`; change them together).  chrony only accepts a pulse if the GPS
+  source is good to 0.4 of the pulse interval, hence `precision 1e-2` on that line, and `maxlockage 8` lets a pulse
+  pair with a GPS sample up to 2 seconds old.
+* The PPS source uses `filter 16 minsamples 8 maxsamples 24`: at `poll 2` the sixteen pulses of each poll are median
   filtered, chrony waits for eight measurements before its first update, and the regression window is capped at 24.
 * Network servers stay in the configuration as a cross-check.  `trust` is deliberately not set on the PPS source:
   with it, chrony excludes the network servers (they show as `^?`) instead of just not combining them (`^-`).
@@ -258,14 +266,16 @@ and, apart from the port, uses a new section:
   to be right (within half a second), so the few-millisecond jitter of a serial read does not matter, but the delay does
   show up in the `GPS` line of `chronyc sources`; on the author's Pi 5 it is about 45 ms with either source, against the
   41.5 ms `offset` that was set for gpsd, so the `GPS` line reads about +4 ms.  The `offset` option can be changed to match.
-* With `-a`, gpsfeed listens at `-B` first and, if no valid NMEA sentence or UBX frame comes through, at the other standard
-  rates between `autobaud minimum` and `autobaud maximum` in `[gpsctl]` (the keys gpsctl uses), highest first, 1.5 s each.  It
-  only listens: a request sent at a wrong rate causes frame errors, and after about 100 the receiver switches its UART
-  receiver off for minutes.  The search also runs when bytes keep arriving but none of it has been valid for 10 s (a receiver
-  that was reset comes back at 9600), at most once a minute.  Valid messages without a fix are not a rate problem and start
-  no search.  gpsfeed then follows the receiver to the rate it found and does not set it back: that is `ublox-init`'s job at
-  the next boot.  Without `-a`, garbled data is reported once ("wrong baud rate? (see -a)"), and its own requests (the
-  leap poll, the NAV-PVT request) are not sent while the data is garbled.
+* With `-a`, gpsfeed listens at `-B` first and, if no valid NMEA sentence or UBX frame comes through, at the other
+  standard rates between `autobaud minimum` and `autobaud maximum` in `[gpsctl]` (the keys gpsctl uses), highest first,
+  1.5 s each.  It listens: a request sent at a wrong rate causes frame errors, and after about 100 the receiver switches
+  its UART receiver off for minutes.  The one exception is at the start with `source = ubx`, when the receiver may have
+  NMEA off and say nothing until asked: one read-only poll is sent at the first rate.  The search also runs when bytes
+  keep arriving but none of it has been valid for 10 s (a receiver that was reset comes back at 9600), at most once a
+  minute.  Valid messages without a fix are not a rate problem and start no search.  gpsfeed then follows the receiver
+  to the rate it found and does not set it back: that is `ublox-init`'s job at the next boot.  Without `-a`, garbled
+  data is reported once ("wrong baud rate? (see -a)"), and its own requests (the leap poll, the NAV-PVT request) are not
+  sent while the data is garbled.
 * With `source = ubx`, gpsfeed leaves the receiver's NAV-PVT setting as it found it.  Before it enables NAV-PVT it asks the
   receiver for the message's rate on the port it uses (UART1; USB for a `ttyACM` device), and on a clean exit (SIGTERM or
   SIGINT, so `systemctl stop gpsfeed`) it puts the rate back: off if it was off, the old rate if it was on at another
