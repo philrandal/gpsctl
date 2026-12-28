@@ -1742,7 +1742,7 @@ static slReturn  actionEcho(const optionDef_slOptions* defs, const psloConfig* c
     echoState echo = { .n = 0 };
 
     // an echo of nothing is a puzzle, so say why it may be one...
-    if (cd->nmea == 0 && !cd->nmeaGiven && cd->verbosity >= 1)
+    if (cd->nmea == 0 && !cd->nmeaGiven)
         fprintf(stderr, "Note: [NMEA] enabled = false in the configuration, so there may be no NMEA to echo\n");
 
     // make sure NMEA data is enabled before we try to echo it (best effort)...
