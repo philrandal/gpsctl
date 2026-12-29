@@ -4,6 +4,7 @@ This covers everything after v1.22 (2026-10-27): releases 1.23 to 3.1.5 (2026-12
 
 ## New in 3.1.5
 - **`gpsctl -e` asks the receiver whether NMEA output is on** and says when it is off. 3.1.4 went by `gpsctl.conf`, which may have changed since the receiver was set up.
+- **`ntpheat.py` is rewritten** around a PI controller with a steady duty cycle, giving less PPS jitter in testing. It logs every 10 minutes, and `-w` has gone.
 
 ## New in 3.1.4
 - **Before you upgrade**
