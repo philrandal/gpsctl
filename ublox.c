@@ -2529,6 +2529,16 @@ extern slReturn ubxSaveConfig(int fdPort, int verbosity) {
 }
 
 
+// Asks the receiver whether NMEA is among its UART's output protocols.
+extern slReturn ubxGetNMEAData(int fdPort, bool* nmeaOn) {
+    slReturn cn = isNmeaOn(fdPort);
+    if (isErrorReturn(cn)) return cn;
+    *nmeaOn = getReturnInfoBool(cn);
+    freeReturn(cn);
+    return makeOkReturn();
+}
+
+
 // Configures whether the GPS transmits NMEA periodically on the UART.  Returns success or failure.
 extern slReturn ubxSetNMEAData(int fdPort, int verbosity, bool nmeaOn) {
 

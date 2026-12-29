@@ -1,4 +1,4 @@
-<h1 align="center"><b>gpsctl 3.1.4</b></h1>
+<h1 align="center"><b>gpsctl 3.1.5</b></h1>
 
 ## What is gpsctl?
 *gpsctl* is a utility program written for Raspberry Pi computers using a U-Blox GPS board.  The
@@ -352,7 +352,8 @@ gpsfeed's query port.
 ### Keeping the CPU temperature steady (ntpheat, optional)
 
 The frequency of the Pi's crystal changes with its temperature.  `ntpheat.py` does just enough busy work to hold the CPU
-at a set temperature, so that it moves less.  It is adapted from `contrib/ntpheat` in [NTPsec](https://github.com/ntpsec/ntpsec)
+at a set temperature, so that it moves less.  A controller adjusts the share of the time its workers are busy, once a
+second.  It is adapted from `contrib/ntpheat` in [NTPsec](https://github.com/ntpsec/ntpsec)
 (BSD 2-Clause).  It needs `python3`, and nothing else here depends on it.
 
     sudo install -m 755 usr/local/bin/ntpheat.py /usr/local/bin/
@@ -363,11 +364,14 @@ at a set temperature, so that it moves less.  It is adapted from `contrib/ntphea
 * The unit holds 57 °C (`-t 57`).  Choose a temperature a few degrees above what your Pi settles at without it: it can
   only add heat, so below that it does nothing.  Check with `cat /sys/class/thermal/thermal_zone0/temp` (thousandths of
   a degree), then change `-t` with `sudo systemctl edit --full ntpheat`.
-* It runs 3 copies on CPUs 1 to 3 at the lowest priority (`-c`, `--cpus`), leaving CPU 0 to chrony, which
-  `chrony.service.d/cpu.conf` pins there.  `-w` sets how long it sleeps.
+* It runs 3 workers on CPUs 1 to 3 at the lowest priority (`-c`, `--cpus`), leaving CPU 0 to chrony, which
+  `chrony.service.d/cpu.conf` pins there.
+* Every 10 minutes (`--log`) it logs the temperature and the share of time busy: `journalctl -u ntpheat`.  A share near
+  0% or 100% means the temperature is out of its reach.  `ntpheat.py --monitor` logs the temperature without heating.
 * It costs power and runs the Pi warmer.
-* Measured on the author's Pi 5 (idle 48 °C, held at 57 °C): PPS jitter fell from about 400 ns to about 285 ns and the
-  frequency varied less; the RMS offset did not change.  Your case, cooling and room will give different figures.
+* Measured on the author's Pi 5 (idle 48 °C): holding a temperature, with an earlier on/off version, took PPS jitter
+  from about 400 ns to about 285 ns.  Later, with 4 pulses a second, this controller gave about 90 ns against the on/off
+  version's 160 ns, holding the temperature equally steadily.  Your case, cooling and room will give different figures.
 
 ## Usage
 
@@ -675,7 +679,7 @@ fixes only.  Earlier releases (up to 2.00) used two-part numbers; 2.00 correspon
 
 `gpsctl -V` (or `--version`) also says when and for what the program was built, which helps when reporting a problem:
 
-    gpsctl version 3.1.4
+    gpsctl version 3.1.5
     built 2026-12-15 08:31:01 UTC
     architecture aarch64, 64-bit, little-endian
     compiler gcc 14.2.0    

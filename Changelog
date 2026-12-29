@@ -1,3 +1,9 @@
+2026-12-29 - Phil Randal and Claude - Release 3.1.5
+    gpsctl -e asks the receiver whether NMEA output is on, rather than going by gpsctl.conf,
+        and says when it is off.
+    ntpheat.py now uses a PI controller and a steady duty cycle, which gave less PPS jitter; it
+        logs every 10 minutes, and its -w option has gone.
+
 2026-12-28 - Phil Randal and Claude - Release 3.1.4
     etc/chrony/chrony.conf and etc/gpsctl.conf: 4 time pulses a second (they must be installed
         together).
