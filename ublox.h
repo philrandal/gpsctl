@@ -290,6 +290,7 @@ slReturn ubxGetUartBaudRate( int fdPort, unsigned int* baudRate );
 slReturn ubxChangeBaudRate( int fdPort, unsigned int newBaudRate, int verbosity );
 int ubxFactoryBaud( void );
 slReturn ubxSetNMEAData( int fdPort, int verbosity, bool nmeaOn );
+slReturn ubxGetNMEAData( int fdPort, bool* nmeaOn );
 slReturn isNMEAmsgEnabled( int fdPort, int verbosity, nmeaMSG messageID );
 slReturn ubxEnableNMEAMsg( int fdPort, int verbosity, nmeaMSG messageID, bool enable );
 slReturn ubxSynchronizer( int fdPort, int maxTimeMs, int verbosity );

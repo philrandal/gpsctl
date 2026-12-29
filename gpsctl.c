@@ -1741,12 +1741,16 @@ static slReturn  actionEcho(const optionDef_slOptions* defs, const psloConfig* c
     clientData_slOptions* cd = config->clientData;
     echoState echo = { .n = 0 };
 
-    // an echo of nothing is a puzzle, so say why it may be one...
-    if (cd->nmea == 0 && !cd->nmeaGiven)
-        fprintf(stderr, "Note: [NMEA] enabled = false in the configuration, so there may be no NMEA to echo\n");
-
     // make sure NMEA data is enabled before we try to echo it (best effort)...
     applyNMEASettingBestEffort(cd);
+
+    // an echo of nothing is a puzzle, so say why it may be one.  Ask the receiver: the configuration file may have been
+    // changed since the receiver was last set up.  If it doesn't answer, say nothing...
+    bool nmeaOn = true;
+    slReturn nmeaResp = ubxGetNMEAData(cd->fdPort, &nmeaOn);
+    if (isOkReturn(nmeaResp) && !nmeaOn)
+        fprintf(stderr, "Note: NMEA output is off on the receiver, so there may be no NMEA to echo\n");
+    freeReturn(nmeaResp);
 
     // figure out our timing...
     long long startTime = currentTimeMs();

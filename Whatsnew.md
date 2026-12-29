@@ -1,6 +1,9 @@
-# What's new since v1.22 (up to 3.1.4)
+# What's new since v1.22 (up to 3.1.5)
 
-This covers everything after v1.22 (2026-10-27): releases 1.23 to 3.1.4 (2026-12-28). The Changelog has the full detail.
+This covers everything after v1.22 (2026-10-27): releases 1.23 to 3.1.5 (2026-12-29). The Changelog has the full detail.
+
+## New in 3.1.5
+- **`gpsctl -e` asks the receiver whether NMEA output is on** and says when it is off. 3.1.4 went by `gpsctl.conf`, which may have changed since the receiver was set up.
 
 ## New in 3.1.4
 - **Before you upgrade**
