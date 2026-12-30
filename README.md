@@ -1,4 +1,4 @@
-<h1 align="center"><b>gpsctl 3.1.5</b></h1>
+<h1 align="center"><b>gpsctl 3.1.6</b></h1>
 
 ## What is gpsctl?
 *gpsctl* is a utility program written for Raspberry Pi computers using a U-Blox GPS board.  The
@@ -142,11 +142,11 @@ To install:
 * Two refclocks: the time that `gpsfeed` or gpsd passes over `/var/run/chrony.clk.ttyAMA0.sock` (`refid GPS`, `noselect`) only
   gives the second; the PPS edge, which chrony reads itself from `/dev/pps-gps` (`refid PPS`, `lock GPS`, `prefer`), gives
   the precision.
-* The receiver gives 4 pulses a second (`Locked pulse period = 250000` and `Locked pulse length = 125000` in
-  `gpsctl.conf`, `rate 4 dpoll -2` in `chrony.conf`; change them together).  chrony only accepts a pulse if the GPS
-  source is good to 0.4 of the pulse interval, hence `precision 1e-2` on that line, and `maxlockage 8` lets a pulse
+* The receiver gives 8 pulses a second (`Locked pulse period = 125000` and `Locked pulse length = 62500` in
+  `gpsctl.conf`, `rate 8 dpoll -3` in `chrony.conf`; change them together).  chrony only accepts a pulse if the GPS
+  source is good to 0.4 of the pulse interval, hence `precision 1e-2` on that line, and `maxlockage 16` lets a pulse
   pair with a GPS sample up to 2 seconds old.
-* The PPS source uses `filter 16 minsamples 8 maxsamples 24`: at `poll 2` the sixteen pulses of each poll are median
+* The PPS source uses `filter 32 minsamples 8 maxsamples 24`: at `poll 2` the thirty-two pulses of each poll are median
   filtered, chrony waits for eight measurements before its first update, and the regression window is capped at 24.
 * Network servers stay in the configuration as a cross-check.  `trust` is deliberately not set on the PPS source:
   with it, chrony excludes the network servers (they show as `^?`) instead of just not combining them (`^-`).
@@ -679,7 +679,7 @@ fixes only.  Earlier releases (up to 2.00) used two-part numbers; 2.00 correspon
 
 `gpsctl -V` (or `--version`) also says when and for what the program was built, which helps when reporting a problem:
 
-    gpsctl version 3.1.5
+    gpsctl version 3.1.6
     built 2026-12-15 08:31:01 UTC
     architecture aarch64, 64-bit, little-endian
     compiler gcc 14.2.0    

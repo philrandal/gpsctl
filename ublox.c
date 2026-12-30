@@ -1677,6 +1677,11 @@ extern slReturn ubxCheckTiming(int fdPort, int verbosity, ubxCheck* checks, int*
 
     // the NMEA messages, against the ones ubxConfigForTiming() would leave on...
     mismatchList nm = { "", 0 };
+    // whether NMEA is sent at all comes first: the sentences chosen below mean nothing while it is off.  [NMEA] enabled
+    // may be left unset, to leave the receiver's setting alone...
+    int expEnabled = getConfigBool("nmea:enabled", -1);
+    if (expEnabled >= 0 && cfg.nmeaEnabled != (expEnabled != 0))
+        addMismatch(&nm, "NMEA output is %s, the configuration says %s", cfg.nmeaEnabled ? "on" : "off", expEnabled ? "on" : "off");
     char onList[ 64 ] = "";
     for (size_t i = 0; i < ARRAY_SIZE(timingNmeaMsgs); i++) {
         bool got = false;
@@ -1702,6 +1707,9 @@ extern slReturn ubxCheckTiming(int fdPort, int verbosity, ubxCheck* checks, int*
     char nmOk[ 128 ];
     snprintf(nmOk, sizeof(nmOk), "matches the configuration (%s on, the rest off)", (onList[0] != 0) ? onList : "none");
     if (onList[0] == 0) snprintf(nmOk, sizeof(nmOk), "matches the configuration (all off)");
+    if (!cfg.nmeaEnabled)
+        snprintf(nmOk, sizeof(nmOk), "off%s (sentences selected for when on: %s)",
+                 (expEnabled == 0) ? ", as the configuration says" : "", (onList[0] != 0) ? onList : "none");
     setMismatchCheck(&checks[n++], "NMEA output", &nm, nmOk);
 
     // the receiver's hardware: the antenna supervisor and the interference monitor.  A short or open antenna, or jamming
