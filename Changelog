@@ -1,3 +1,9 @@
+2026-12-30 - Phil Randal and Claude - Release 3.1.6
+    etc/chrony/chrony.conf and etc/gpsctl.conf: 8 time pulses a second, which gave less PPS
+        jitter and offset than 4 (they must be installed together).
+    --check_timing checks whether NMEA output is on at all, and no longer reports sentences as
+        on while it is off.
+
 2026-12-29 - Phil Randal and Claude - Release 3.1.5
     gpsctl -e asks the receiver whether NMEA output is on, rather than going by gpsctl.conf,
         and says when it is off.

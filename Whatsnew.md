@@ -1,6 +1,10 @@
-# What's new since v1.22 (up to 3.1.5)
+# What's new since v1.22 (up to 3.1.6)
 
-This covers everything after v1.22 (2026-10-27): releases 1.23 to 3.1.5 (2026-12-29). The Changelog has the full detail.
+This covers everything after v1.22 (2026-10-27): releases 1.23 to 3.1.6 (2026-12-30). The Changelog has the full detail.
+
+## New in 3.1.6
+- **8 time pulses a second.** The example `chrony.conf` and `gpsctl.conf` go together: install both or neither. On a Pi 5 this gave about 90 ns of PPS jitter against about 155 ns at 4 a second.
+- **`--check_timing` notices NMEA output being off**, and fails if that contradicts `[NMEA] enabled`. It used to report the selected sentences as on.
 
 ## New in 3.1.5
 - **`gpsctl -e` asks the receiver whether NMEA output is on** and says when it is off. 3.1.4 went by `gpsctl.conf`, which may have changed since the receiver was set up.
