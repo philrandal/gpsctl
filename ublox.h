@@ -127,7 +127,7 @@ typedef struct {
 
 // One result of the timing health check (--check_timing)...
 typedef enum { CHECK_PASS, CHECK_FAIL, CHECK_SKIP } ubxCheckStatus;
-#define UBX_MAX_TIMING_CHECKS 8
+#define UBX_MAX_TIMING_CHECKS 9
 typedef struct {
     const char*    name;
     ubxCheckStatus status;

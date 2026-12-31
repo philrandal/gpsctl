@@ -1,6 +1,9 @@
-# What's new since v1.22 (up to 3.1.6)
+# What's new since v1.22 (up to 3.1.7)
 
-This covers everything after v1.22 (2026-10-27): releases 1.23 to 3.1.6 (2026-12-30). The Changelog has the full detail.
+This covers everything after v1.22 (2026-10-27): releases 1.23 to 3.1.7 (2026-12-31). The Changelog has the full detail.
+
+## New in 3.1.7
+- **`--check_timing` checks the satellite systems:** which are on, and their channel limits, against `gpsctl.conf`.
 
 ## New in 3.1.6
 - **8 time pulses a second.** The example `chrony.conf` and `gpsctl.conf` go together: install both or neither. On a Pi 5 this gave about 90 ns of PPS jitter against about 155 ns at 4 a second.

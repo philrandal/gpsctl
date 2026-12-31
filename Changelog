@@ -1,3 +1,6 @@
+2026-12-31 - Phil Randal and Claude - Release 3.1.7
+    --check_timing checks the satellite systems and their channel limits against gpsctl.conf.
+
 2026-12-30 - Phil Randal and Claude - Release 3.1.6
     etc/chrony/chrony.conf and etc/gpsctl.conf: 8 time pulses a second, which gave less PPS
         jitter and offset than 4 (they must be installed together).

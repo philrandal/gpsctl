@@ -1545,6 +1545,40 @@ extern slReturn ubxConfigForTiming(int fdPort, int verbosity) {
 }
 
 
+// The satellite systems as the configuration asks for them, indexed by gnssID, with ubxConfigSatellites()'s defaults
+// and its rule that BeiDou and GLONASS cannot both be on alongside GPS or Galileo...
+#define GNSS_SYSTEMS 7
+
+typedef struct {
+    bool enabled;
+    int  minChnnls;
+    int  maxChnnls;
+} expectedGnss;
+
+static void getExpectedGnss(expectedGnss* exp) {
+    static const struct { gnssID id; const char *enabled, *min, *max; bool def; int minDef, maxDef; } systems[ GNSS_SYSTEMS ] = {
+        { GPS,     "gps:enabled",     "gps:minimum channels",     "gps:maximum channels",     true,  8, 16 },
+        { SBAS,    "sbas:enabled",    "sbas:minimum channels",    "sbas:maximum channels",    false, 1,  3 },
+        { Galileo, "galileo:enabled", "galileo:minimum channels", "galileo:maximum channels", true,  4,  8 },
+        { BeiDou,  "beidou:enabled",  "beidou:minimum channels",  "beidou:maximum channels",  false, 8, 16 },
+        { IMES,    "imes:enabled",    "imes:minimum channels",    "imes:maximum channels",    false, 0,  8 },
+        { QZSS,    "qzss:enabled",    "qzss:minimum channels",    "qzss:maximum channels",    false, 0,  3 },
+        { GLONASS, "glonass:enabled", "glonass:minimum channels", "glonass:maximum channels", true,  8, 14 },
+    };
+    for (int i = 0; i < GNSS_SYSTEMS; i++) {
+        expectedGnss* e = &exp[systems[i].id];
+        e->enabled = getConfigBool(systems[i].enabled, systems[i].def);
+        getConfigChannelRange(systems[i].min, systems[i].max, systems[i].minDef, systems[i].maxDef, &e->minChnnls, &e->maxChnnls);
+    }
+    if (exp[BeiDou].enabled && exp[GLONASS].enabled && (exp[GPS].enabled || exp[Galileo].enabled)) {
+        if (getConfigBool("gpsctl:prefer beidou to glonass if both enabled", false))
+            exp[GLONASS].enabled = false;
+        else
+            exp[BeiDou].enabled = false;
+    }
+}
+
+
 // ---------------------------------------------------------------------------------------------------------------
 // The timing health check (--check_timing): the receiver's settings against the timing settings in gpsctl.c's
 // configuration (read exactly as ubxConfigForTiming() reads them), and the receiver's live state.
@@ -1618,7 +1652,6 @@ extern slReturn ubxCheckTiming(int fdPort, int verbosity, ubxCheck* checks, int*
         return makeErrorMsgReturn(ERR_CAUSE(gcResp), "problem getting the GPS configuration to check");
     }
     freeReturn(gcResp);
-    free(cfg.gnss);
 
     // the navigation engine, against the settings ubxConfigNavEngine() would apply...
     mismatchList nav = { "", 0 };
@@ -1711,6 +1744,31 @@ extern slReturn ubxCheckTiming(int fdPort, int verbosity, ubxCheck* checks, int*
         snprintf(nmOk, sizeof(nmOk), "off%s (sentences selected for when on: %s)",
                  (expEnabled == 0) ? ", as the configuration says" : "", (onList[0] != 0) ? onList : "none");
     setMismatchCheck(&checks[n++], "NMEA output", &nm, nmOk);
+
+    // the satellite systems, against the ones ubxConfigSatellites() would set up...
+    mismatchList sm = { "", 0 };
+    char satList[ 80 ] = "";
+    expectedGnss exp[ GNSS_SYSTEMS ];
+    getExpectedGnss(exp);
+    for (int i = 0; i < cfg.gnssRecs; i++) {
+        const ubxGNSSConfig* got = &cfg.gnss[i];
+        if ((int) got->id < 0 || (int) got->id >= GNSS_SYSTEMS) continue;   // one that is not configured
+        const expectedGnss* want = &exp[got->id];
+        const char* sat = getGnssName(got->id);
+        if (got->enabled != want->enabled)
+            addMismatch(&sm, "%s is %s, the configuration says %s", sat, got->enabled ? "on" : "off", want->enabled ? "on" : "off");
+        if (!want->enabled) continue;     // the channel limits of a system that is off do not matter
+        if (got->minChnnls != want->minChnnls)
+            addMismatch(&sm, "%s minimum channels is %d, the configuration says %d", sat, got->minChnnls, want->minChnnls);
+        if (got->maxChnnls != want->maxChnnls)
+            addMismatch(&sm, "%s maximum channels is %d, the configuration says %d", sat, got->maxChnnls, want->maxChnnls);
+        if (satList[0] != 0) strncat(satList, ", ", sizeof(satList) - strlen(satList) - 1);
+        strncat(satList, sat, sizeof(satList) - strlen(satList) - 1);
+    }
+    free(cfg.gnss);
+    char satOk[ 144 ];
+    snprintf(satOk, sizeof(satOk), "matches the configuration (%s on, the rest off)", (satList[0] != 0) ? satList : "none");
+    setMismatchCheck(&checks[n++], "Satellites", &sm, satOk);
 
     // the receiver's hardware: the antenna supervisor and the interference monitor.  A short or open antenna, or jamming
     // that the receiver reports as a warning or worse, is a failure; a receiver without an antenna supervisor reports
